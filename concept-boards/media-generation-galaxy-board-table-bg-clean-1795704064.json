@@ -1,0 +1,4 @@
+{
+  "text": "{\"error_format_version\":1,\"error\":{\"code\":\"mango_error\",\"retryable\":true,\"detail\":\"The media service returned an error. Please retry.\",\"downstream_status\":503,\"attempt_id\":\"9e1395a4-e986-4ce9-89cc-52ed5795c4d6\",\"origin_stage\":\"mango_request\",\"root_cause_known\":false,\"fallback_emitted\":true,\"failure_kind\":\"unknown\",\"downstream_request_id\":\"9e1395a4-e986-4ce9-89cc-52ed5795c4d6\"}}",
+  "attachments": []
+}

@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>GALAXY BOARD — a living pinball table</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="cabinet">
+  <div id="marquee">★ GALAXY BOARD ★</div>
+
+  <div id="challenge-banner" class="hidden"></div>
+
+  <div id="hud">
+    <div class="hud-cell"><span class="hud-label">SCORE</span><span id="hud-score" class="hud-value">0</span></div>
+    <div class="hud-cell"><span class="hud-label">TIME</span><span id="hud-time" class="hud-value">60s</span></div>
+    <div class="hud-cell"><span class="hud-label">SHIPS</span><span id="hud-balls" class="hud-value">▲▲▲</span></div>
+    <div class="hud-cell"><span id="hud-combo" class="hud-value combo"></span></div>
+  </div>
+
+  <div id="stage">
+    <canvas id="game" width="480" height="800"></canvas>
+
+    <div id="menu-overlay" class="overlay">
+      <h1>GALAXY<br>BOARD</h1>
+      <p class="tagline">ALIENS vs BLACK HOLES vs SPACESHIPS</p>
+      <p id="menu-champion" class="champion-line hidden"></p>
+      <p id="menu-challenge" class="challenge-line hidden"></p>
+      <p class="howto">TAP LEFT / RIGHT SIDE TO FLIP<br>
+      LIGHT G-A-L TO OPEN THE WARP BONUS<br>
+      THE SLIME LAKE SAVES SHIPS — 3 SPLATS = SLIME TIME<br>
+      THE TABLE MOVES EVERY 20 SECONDS</p>
+      <div id="mode-select">
+        <button id="btn-solo" type="button">SOLO</button>
+        <button id="btn-tourney" type="button">TOURNAMENT</button>
+      </div>
+      <p class="blink">— TAP TO START —</p>
+      <div class="scores">
+        <h2>TOP PILOTS</h2>
+        <ol id="menu-scores"></ol>
+      </div>
+    </div>
+
+    <div id="setup-overlay" class="overlay hidden">
+      <h1>TOURNAMENT</h1>
+      <p class="tagline">2–8 PLAYERS • ONE DEVICE • 3-LETTER TAGS</p>
+      <div id="setup-players"></div>
+      <button id="btn-add-player" type="button">+ ADD PLAYER</button>
+      <div id="setup-format">
+        <button id="fmt-quick" type="button" class="fmt selected">QUICK TOURNAMENT</button>
+        <button id="fmt-bracket" type="button" class="fmt">BRACKET</button>
+      </div>
+      <button id="btn-start-tourney" type="button">START TOURNAMENT</button>
+      <button id="btn-setup-back" type="button" class="ghost">BACK</button>
+    </div>
+
+    <div id="bracket-overlay" class="overlay hidden">
+      <h1 id="bracket-title">STANDINGS</h1>
+      <ol id="bracket-list"></ol>
+      <p id="bracket-next" class="howto"></p>
+      <p id="bracket-countdown" class="blink"></p>
+      <button id="btn-next-player" type="button">NEXT PLAYER</button>
+      <button id="btn-bracket-menu" type="button" class="ghost">MENU</button>
+      <div class="scores">
+        <h2>TOURNAMENT HISTORY</h2>
+        <ol id="bracket-history"></ol>
+      </div>
+    </div>
+
+    <div id="gameover-overlay" class="overlay hidden">
+      <h1>MISSION CARD</h1>
+      <p class="final-score"><span id="over-score">0</span></p>
+      <p id="over-champion" class="champion-line hidden"></p>
+      <p id="over-challenge" class="challenge-line hidden"></p>
+      <div id="over-stats" class="mission-stats"></div>
+      <p id="over-rank" class="howto"></p>
+      <canvas id="qr-canvas" width="168" height="168"></canvas>
+      <div class="scores">
+        <h2>TOP PILOTS</h2>
+        <ol id="over-scores"></ol>
+      </div>
+      <p class="blink">— TAP TO FLY AGAIN —</p>
+    </div>
+  </div>
+
+  <!-- Apron strip: three plates, no words anywhere on the table art.
+       Instructions plate (lines only), emblem plate (star + ringed
+       planet, no words), coin-slot plate. The game name lives in the
+       marquee and the menu overlay only — never on the board. -->
+  <div id="apron" aria-hidden="true">
+    <div class="apron-plate instructions"><span></span><span></span><span></span></div>
+    <div class="apron-plate emblem">
+      <svg viewBox="0 0 64 40" width="52" height="32" aria-hidden="true">
+        <path d="M13 5 L16 12 L23 12 L18 17 L20 24 L13 20 L6 24 L8 17 L3 12 L10 12 Z" fill="#ffe600"/>
+        <circle cx="45" cy="20" r="10" fill="#ff9500"/>
+        <ellipse cx="45" cy="20" rx="17" ry="5" fill="none" stroke="#00f0ff" stroke-width="2" transform="rotate(-20 45 20)"/>
+      </svg>
+    </div>
+    <div class="apron-plate coinslot"><span class="slot"></span><span class="coin"></span></div>
+  </div>
+
+  <div id="flipper-pads">
+    <button id="pad-left" type="button">◀ LEFT FLIP</button>
+    <button id="pad-right" type="button">RIGHT FLIP ▶</button>
+  </div>
+
+  <div id="footer">60-SECOND ROUNDS &nbsp;•&nbsp; 3 SHIPS &nbsp;•&nbsp; NO COINS NEEDED &nbsp;•&nbsp; <span class="kb-hint">DESKTOP: ARROWS OR Z / M TO FLIP</span><span class="touch-hint">TAP THE TABLE OR THE PADS TO FLIP</span> &nbsp;•&nbsp; CLOUD9 × JETBRAINS 2026</div>
+</div>
+<script src="game.js"></script>
+</body>
+</html>
