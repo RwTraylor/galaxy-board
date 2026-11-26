@@ -1,6 +1,8 @@
+<p align="center"><img src="assets/brand/spacelys-logo-light.png" width="320" alt="Spacelys"></p>
+
 # SKYPIN — a living pinball table
 
-Cloud9 x JetBrains "Sky's the Limit" Hackathon 2026, Category 3 (event mini game).
+**A Spacelys game.** Cloud9 x JetBrains "Sky's the Limit" Hackathon 2026, Category 3 (event mini game).
 Phase 1: playable core. Web-native, single-page HTML5 Canvas + vanilla
 JavaScript, **zero dependencies, no build step, no network calls at runtime**.
 
