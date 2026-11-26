@@ -59,43 +59,43 @@ function freedFrom(sim, x, y) {
 /* ---- wall + closed-ramp wedges ------------------------------------------ */
 (function () {
   var sim = playingSim(); // default: right ramp closed, left open
-  placeBall(sim, 428.5, 300, 0, 0);
-  var r = freedFrom(sim, 428.5, 300);
+  placeBall(sim, 428.5, 320, 0, 0);
+  var r = freedFrom(sim, 428.5, 320);
   check('ball never parks in the right wall + closed ramp wedge', r.ok, r.why);
 })();
 (function () {
   var sim = playingSim();
   sim.ramps[0].open = false; sim.ramps[1].open = true; // left ramp closed
-  placeBall(sim, 51.5, 300, 0, 0);
-  var r = freedFrom(sim, 51.5, 300);
+  placeBall(sim, 42.3, 285, 0, 0);
+  var r = freedFrom(sim, 42.3, 285);
   check('ball never parks in the left wall + closed ramp wedge', r.ok, r.why);
 })();
 
 /* ---- balanced on top of a circular blocker ------------------------------ */
 (function () {
   var sim = playingSim();
-  placeBall(sim, 372, 112, 0, 0);
-  var r = freedFrom(sim, 372, 112);
+  placeBall(sim, 372, 120.5, 0, 0);
+  var r = freedFrom(sim, 372, 120.5);
   check('ball never balances on top of the planet', r.ok, r.why);
 })();
 (function () {
   var sim = playingSim();
   sim.ramps[0].open = false; sim.ramps[1].open = true; // left ramp closed
-  placeBall(sim, 59, 282.5, 0, 0);
-  var r = freedFrom(sim, 59, 282.5);
+  placeBall(sim, 59, 287.7, 0, 0);
+  var r = freedFrom(sim, 59, 287.7);
   check('ball never balances on top of the closed left ramp', r.ok, r.why);
 })();
 (function () {
   var sim = playingSim(); // default: right ramp closed
-  placeBall(sim, 384, 295.5, 0, 0);
-  var r = freedFrom(sim, 384, 295.5);
+  placeBall(sim, 384, 300.7, 0, 0);
+  var r = freedFrom(sim, 384, 300.7);
   check('ball never balances on top of the closed right ramp', r.ok, r.why);
 })();
 
 /* ---- the kick itself: a slow ball touching a closed ramp leaves fast ---- */
 (function () {
   var sim = playingSim();
-  placeBall(sim, 428.5, 300, 0, 0);
+  placeBall(sim, 428.5, 320, 0, 0);
   var maxSp = 0;
   for (var i = 0; i < 240; i++) { // 1s — the ball falls onto the ramp ~0.16s in
     g.stepSim(sim, {}, g.STEP);
@@ -128,18 +128,19 @@ function freedFrom(sim, x, y) {
 /* ---- stall safety net: NEVER fires on a ball cradled on a flipper ------ */
 (function () {
   var sim = playingSim();
-  // ball center resting on the left flipper (midpoint + normal * BALL_R)
-  placeBall(sim, 190.6, 646.7, 0, 0);
+  // ball center resting on the left flipper (midpoint + normal * BALL_R):
+  // pivot (150,650), rest 0.56 rad, BALL_R 18.3 -> (192.8, 655.2)
+  placeBall(sim, 192.8, 655.2, 0, 0);
   for (var i = 0; i < 480; i++) { // 2s, held still on the flipper
     g.stepSim(sim, {}, g.STEP);
-    sim.ball.x = 190.6; sim.ball.y = 646.7; sim.ball.vx = 0; sim.ball.vy = 0;
+    sim.ball.x = 192.8; sim.ball.y = 655.2; sim.ball.vx = 0; sim.ball.vy = 0;
   }
   check('stall net never fires on a ball cradled on a flipper', (sim.stats.nudges || 0) === 0,
     'nudges=' + (sim.stats.nudges || 0));
 })();
 
-/* ---- ball size unchanged: the fix does not shrink the ball ------------- */
-check('BALL_R is still 27.5 (2.5x — the fix does not shrink the ball)', g.BALL_R === 27.5, 'BALL_R=' + g.BALL_R);
+/* ---- ball size: the resize (one third smaller than the 2.5x ball) ------ */
+check('BALL_R is 18.3 (one third smaller than the 27.5px comet ball)', g.BALL_R === 18.3, 'BALL_R=' + g.BALL_R);
 
 console.log('\n' + (count - failures) + '/' + count + ' stall assertions passed');
 process.exit(failures ? 1 : 0);

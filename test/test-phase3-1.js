@@ -1,6 +1,7 @@
-/* SKYPIN — Phase 3.1 headless tests.
-   2.5x comet ball (27.5px), highlight ring + sparkling tail (sim-side:
-   star particles), music fix + drive (arp + 8th-note bass pulse).
+/* SKYPIN — Phase 3.1 headless tests, updated for the resize.
+   Ball one third smaller (18.3px, was 27.5px), highlight ring +
+   sparkling tail (sim-side: star particles), music fix + drive
+   (arp + 8th-note bass pulse).
    Pure-sim coverage only: no DOM, no canvas, no audio.
    Usage: node test/test-phase3-1.js — exits non-zero on any failure. */
 'use strict';
@@ -28,33 +29,36 @@ function dist(x1, y1, x2, y2) {
   return Math.sqrt(dx * dx + dy * dy);
 }
 
-/* ---- 2.5x ball ----------------------------------------------------------- */
-check('BALL_R is 27.5 (2.5x the Phase 3 ball)', g.BALL_R === 27.5, 'BALL_R=' + g.BALL_R);
+/* ---- smaller ball -------------------------------------------------------- */
+check('BALL_R is 18.3 (one third smaller than the 27.5px comet ball)', g.BALL_R === 18.3, 'BALL_R=' + g.BALL_R);
 
 /* The drain gap between the flipper tips at rest must be wider than the
-   ball, or the ball could never leave the table. */
+   ball, or the ball could never leave the table — and not so wide that
+   it drains constantly (about 1.3x the ball is the target). */
 (function () {
   var sim = g.createSim();
   var fl = sim.flippers;
   var lt = { x: fl[0].px + Math.cos(fl[0].rest) * fl[0].len, y: fl[0].py + Math.sin(fl[0].rest) * fl[0].len };
   var rt = { x: fl[1].px + Math.cos(fl[1].rest) * fl[1].len, y: fl[1].py + Math.sin(fl[1].rest) * fl[1].len };
   var gap = rt.x - lt.x;
-  check('drain gap between flipper tips fits the 55px ball', gap > 2 * g.BALL_R,
+  check('drain gap between flipper tips fits the ~37px ball', gap > 2 * g.BALL_R && gap < 1.6 * 2 * g.BALL_R,
     'gap=' + gap.toFixed(1) + ' ball=' + (2 * g.BALL_R));
 })();
 
-/* The outlane mouth is deliberately narrower than the ball (Phase 3.1):
-   the ball can never thread it, so it bridges the mouth and rolls on to
-   the flipper — fewer cheap drains. What must hold: it never wedges. */
+/* The outlane mouth is now just wider than the ball (since the resize):
+   a ball centered on the gap threads it and drains, while a ball rolling
+   along the wall bridges the mouth and rolls on to the flipper.
+   Forgiving, but real outlane drains happen. What must hold: the mouth
+   is only a little wider than the ball, and it never wedges. */
 (function () {
   var walls = g.buildWalls();
   var seg1 = walls[8], seg2 = walls[9]; // left funnel segments
   var mouth = dist(seg1.x2, seg1.y2, seg2.x1, seg2.y1);
-  check('outlane mouth is narrower than the ball (by design)', mouth < 2 * g.BALL_R,
+  check('left outlane mouth is just wider than the ball', mouth > 2 * g.BALL_R && mouth < 1.3 * 2 * g.BALL_R,
     'mouth=' + mouth.toFixed(1) + ' ball=' + (2 * g.BALL_R));
   var seg1r = walls[10], seg2r = walls[11]; // right funnel segments
   var mouthR = dist(seg1r.x2, seg1r.y2, seg2r.x1, seg2r.y1);
-  check('right outlane mouth is narrower than the ball (by design)', mouthR < 2 * g.BALL_R,
+  check('right outlane mouth is just wider than the ball', mouthR > 2 * g.BALL_R && mouthR < 1.3 * 2 * g.BALL_R,
     'mouth=' + mouthR.toFixed(1) + ' ball=' + (2 * g.BALL_R));
 })();
 (function () {
@@ -69,12 +73,12 @@ check('BALL_R is 27.5 (2.5x the Phase 3 ball)', g.BALL_R === 27.5, 'BALL_R=' + g
   var moved = Math.abs(sim.ball.y - y1) + Math.abs(sim.ball.x - x1);
   var inMouth = sim.ball.y >= 575 && sim.ball.y <= 645 && sim.ball.x < 150;
   var ok = sim.stats.drains > drainsBefore || !inMouth || moved > 2 || !sim.ball.live;
-  check('2.5x ball never wedges in the outlane mouth', ok,
+  check('smaller ball never wedges in the outlane mouth', ok,
     'drains=' + sim.stats.drains + ' y=' + sim.ball.y.toFixed(0) + ' moved=' + moved.toFixed(1));
 })();
 
 /* Multiball serve spots must be clear of each other and of the primary
-   serve for the 55px ball. */
+   serve for the ~37px ball. */
 (function () {
   var sim = playingSim();
   var ok = g.launchMultiball(sim);
@@ -87,16 +91,26 @@ check('BALL_R is 27.5 (2.5x the Phase 3 ball)', g.BALL_R === 27.5, 'BALL_R=' + g
 })();
 
 /* ---- Comet tail ------------------------------------------------------------ */
-/* A fast ball sheds twinkling star particles; the pool stays capped. */
+/* A fast ball sheds twinkling star particles; the pool stays capped.
+   Sampled over the run (not just at the end): a ball swallowed by the
+   black hole mid-run stops shedding, and sparkles fade within 0.5s, so
+   an end-of-run count can read 0 even when the tail worked. */
 (function () {
   var sim = playingSim();
   sim.ball = { x: 240, y: 200, vx: 300, vy: 400, live: true, trail: [], caught: false, lakeImmune: 0 };
-  stepN(sim, 240); // 1s of fast play
-  var stars = sim.particles.filter(function (p) { return p.star; });
-  check('fast ball sheds star sparkles', stars.length > 0, 'stars=' + stars.length);
-  check('sparkles carry the comet colors', stars.every(function (p) {
-    return p.color === '#ffffff' || p.color === '#00f0ff' || p.color === '#ffe600';
-  }), 'colors=' + stars.map(function (p) { return p.color; }).slice(0, 5).join(','));
+  var maxStars = 0, colors = [];
+  for (var i = 0; i < 240; i++) { // 1s of fast play
+    g.stepSim(sim, {}, g.STEP);
+    if (i % 12 === 0) {
+      var stars = sim.particles.filter(function (p) { return p.star; });
+      if (stars.length > maxStars) maxStars = stars.length;
+      stars.forEach(function (p) { if (colors.indexOf(p.color) < 0) colors.push(p.color); });
+    }
+  }
+  check('fast ball sheds star sparkles', maxStars > 0, 'maxStars=' + maxStars);
+  check('sparkles carry the comet colors', colors.length > 0 && colors.every(function (c) {
+    return c === '#ffffff' || c === '#00f0ff' || c === '#ffe600';
+  }), 'colors=' + colors.join(','));
 })();
 (function () {
   // the particle pool stays capped under sustained chaotic play

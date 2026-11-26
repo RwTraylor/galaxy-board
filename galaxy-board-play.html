@@ -2832,14 +2832,14 @@ var qrcode = function() {
 var W = 480;                 // logical playfield width
 var H = 800;                 // logical playfield height
 var GRAVITY = 1500;          // px / s^2
-var BALL_R = 27.5;
+var BALL_R = 18.3;
 var MAX_SPEED = 1300;        // px / s (keeps the fixed timestep honest)
 // 240 Hz fixed step: at MAX_SPEED the ball moves 5.4px per tick, far less
-// than its own radius (27.5px since Phase 3.1 — two-to-three times bigger,
-// the middle of Ricket's 2–3x range). That is what guarantees it can never
-// tunnel through a wall — a 120 Hz step let a 1300 px/s ball jump the line
-// and get pushed out the wrong side (found by the node smoke test,
-// 2026-11-26).
+// than its own radius (18.3px since the resize — one third smaller than
+// the 2.5x comet ball, per Ricket 2026-11-26). That is what guarantees it
+// can never tunnel through a wall — a 120 Hz step let a 1300 px/s ball
+// jump the line and get pushed out the wrong side (found by the node
+// smoke test, 2026-11-26).
 var STEP = 1 / 240;          // fixed physics timestep
 var ROUND_TIME = 60;         // seconds per round
 var BALLS_PER_ROUND = 3;
@@ -2953,17 +2953,17 @@ function buildWalls() {
     // left funnel, segment 1 (delivers balls toward the outlane gap)
     { x1: 24, y1: 550, x2: 76, y2: 592, rest: 0.45 },
     // left funnel, segment 2 (the outlane gap sits between the two
-    // segments; Phase 3.1: the gap is deliberately left at ~26px, far
-    // narrower than the 55px ball — the ball can never thread it, so it
-    // bridges the mouth and rolls on to the flipper instead of draining.
-    // That is a feature, not a bug: fewer cheap drains, longer rounds.
-    // Segment 2 ends at the left flipper pivot (143,650).)
-    { x1: 97, y1: 608, x2: 143, y2: 650, rest: 0.45 },
+    // segments; since the resize the gap is ~39px, just wider than the
+    // ~37px ball — a ball centered on the gap threads it and drains, while
+    // a ball rolling along the wall bridges the mouth and rolls on to the
+    // flipper. Forgiving, but real outlane drains happen.
+    // Segment 2 ends at the left flipper pivot (150,650).)
+    { x1: 108, y1: 615, x2: 150, y2: 650, rest: 0.45 },
     // right funnel, segment 1
     { x1: 456, y1: 550, x2: 404, y2: 592, rest: 0.45 },
     // right funnel, segment 2 (same as the left; ends at the right
-    // flipper pivot (337,650))
-    { x1: 383, y1: 608, x2: 337, y2: 650, rest: 0.45 }
+    // flipper pivot (330,650))
+    { x1: 372, y1: 615, x2: 330, y2: 650, rest: 0.45 }
   ];
 }
 
@@ -3021,14 +3021,13 @@ function buildRamps() {
 
 /* Flippers: energy deflector wings. Angle measured from +x axis, y down.
    Left rest = +32 deg (tip down toward the drain gap), active = -28 deg.
-   Right is mirrored. Phase 3.1: pivots moved 7px outward (143/337) so the
-   drain gap between the tips at rest is ~62px — just wider than the 55px
-   ball, so the 2.5x ball can still drain. Any narrower and the ball could
-   never leave the table. */
+   Right is mirrored. Resize (2026-11-26): pivots back to 150/330 — the
+   drain gap between the tips at rest is ~48px, about 1.3x the ~37px ball:
+   wide enough to drain cleanly, not so wide it drains constantly. */
 function buildFlippers() {
   return [
-    { side: 'left', px: 143, py: 650, len: 78, angle: 0.56, prevAngle: 0.56, rest: 0.56, active: -0.49, angVel: 0, pressed: false },
-    { side: 'right', px: 337, py: 650, len: 78, angle: Math.PI - 0.56, prevAngle: Math.PI - 0.56, rest: Math.PI - 0.56, active: Math.PI + 0.49, angVel: 0, pressed: false }
+    { side: 'left', px: 150, py: 650, len: 78, angle: 0.56, prevAngle: 0.56, rest: 0.56, active: -0.49, angVel: 0, pressed: false },
+    { side: 'right', px: 330, py: 650, len: 78, angle: Math.PI - 0.56, prevAngle: Math.PI - 0.56, rest: Math.PI - 0.56, active: Math.PI + 0.49, angVel: 0, pressed: false }
   ];
 }
 
@@ -3343,8 +3342,8 @@ function stepSwallow(sim, ball, dt) {
 }
 
 /* Multiball: top the table up to 3 live ships, served from the top.
-   Phase 3.1: spots spread to [198, 282] — 84px apart, clear of each other
-   and of the primary serve at x=240 for the 55px ball. */
+   Spots [198, 282] — 84px apart, clear of each other and of the primary
+   serve at x=240 for the ~37px ball. */
 function launchMultiball(sim) {
   var live = liveBallCount(sim);
   if (live >= 3) return false;
@@ -3457,7 +3456,7 @@ function kickOffCircle(ball, nx, ny) {
     // if the normal points toward a wall the ball is touching, mirror
     // the horizontal component so the kick carries the ball back into
     // play instead of ricocheting between the wall and the circle.
-    // (Side walls are x=24 and x=456; a touching ball sits 27.5px off.)
+    // (Side walls are x=24 and x=456; a touching ball sits 18.3px off.)
     var kx = nx;
     if ((ball.x - BALL_R <= 24 + 8 && nx < 0) || (456 - ball.x - BALL_R <= 8 && nx > 0)) kx = -nx;
     ball.vx += (320 - out) * kx;
@@ -4719,7 +4718,8 @@ if (isBrowser) (function () {
   // Ship sprite: a detailed little ship (silver hull, cyan wing accents,
   // cockpit, magenta nose), pointing +x. Pre-rendered once, rotated live.
   // The gold variant is the Champion Mode ship (gold hull, amber accents).
-  // Phase 3.1: canvas 140px (2.5x) so the bigger ship stays crisp.
+  // Canvas 140px, drawn at ~127px since the resize (2/3 of the 190px
+  // comet-ball draw size) so the ship stays crisp.
   function buildShipSprite(gold) {
     var c = document.createElement('canvas');
     c.width = 140; c.height = 140;
@@ -5222,7 +5222,7 @@ if (isBrowser) (function () {
       neonLine(fl.px, fl.py, tx, ty, col, 2);
     });
 
-    // the balls: 2.5x ship sprites (190px), flames, comet trails,
+    // the balls: ship sprites (~127px), flames, comet trails,
     // highlight rings. A swallowed ball shrinks as it spirals into the hole.
     allBalls(sim).forEach(function (ball) {
       if (!ball.live) return;
@@ -5231,33 +5231,33 @@ if (isBrowser) (function () {
         var a = (i / tr.length) * 0.5;
         ctx.globalAlpha = a;
         ctx.fillStyle = '#00f0ff';
-        ctx.beginPath(); ctx.arc(tr[i].x, tr[i].y, 10 + (i / tr.length) * 10, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(tr[i].x, tr[i].y, 6.7 + (i / tr.length) * 6.7, 0, Math.PI * 2); ctx.fill();
       }
       ctx.globalAlpha = 1;
       blitGlow(ball.x, ball.y, BALL_R, '#00f0ff', 0.25);
       var ang = Math.atan2(ball.vy, ball.vx);
       var spd = Math.sqrt(ball.vx * ball.vx + ball.vy * ball.vy);
-      var fl = spd > 60 ? 15 + Math.random() * 15 : 0;
+      var fl = spd > 60 ? 10 + Math.random() * 10 : 0;
       if (fl > 0) {
-        var fbx = ball.x - Math.cos(ang) * 30, fby = ball.y - Math.sin(ang) * 30;
+        var fbx = ball.x - Math.cos(ang) * 20, fby = ball.y - Math.sin(ang) * 20;
         ctx.fillStyle = '#ff9500';
         ctx.beginPath();
-        ctx.moveTo(fbx + Math.cos(ang + 2.5) * 12.5, fby + Math.sin(ang + 2.5) * 12.5);
+        ctx.moveTo(fbx + Math.cos(ang + 2.5) * 8.3, fby + Math.sin(ang + 2.5) * 8.3);
         ctx.lineTo(fbx - Math.cos(ang) * fl, fby - Math.sin(ang) * fl);
-        ctx.lineTo(fbx + Math.cos(ang - 2.5) * 12.5, fby + Math.sin(ang - 2.5) * 12.5);
+        ctx.lineTo(fbx + Math.cos(ang - 2.5) * 8.3, fby + Math.sin(ang - 2.5) * 8.3);
         ctx.closePath(); ctx.fill();
         ctx.fillStyle = '#ffe600';
         ctx.beginPath();
-        ctx.moveTo(fbx + Math.cos(ang + 2.5) * 7.5, fby + Math.sin(ang + 2.5) * 7.5);
+        ctx.moveTo(fbx + Math.cos(ang + 2.5) * 5, fby + Math.sin(ang + 2.5) * 5);
         ctx.lineTo(fbx - Math.cos(ang) * fl * 0.6, fby - Math.sin(ang) * fl * 0.6);
-        ctx.lineTo(fbx + Math.cos(ang - 2.5) * 7.5, fby + Math.sin(ang - 2.5) * 7.5);
+        ctx.lineTo(fbx + Math.cos(ang - 2.5) * 5, fby + Math.sin(ang - 2.5) * 5);
         ctx.closePath(); ctx.fill();
       }
       ctx.save();
       ctx.translate(ball.x, ball.y);
       ctx.rotate(ang);
       var shipScale = ball.swallowed > 0 ? (0.4 + 0.6 * (ball.swallowed / 0.9)) : 1;
-      var shipSize = 190 * shipScale;
+      var shipSize = 127 * shipScale;
       ctx.drawImage(sim.championMode ? goldShipSprite : shipSprite, -shipSize / 2, -shipSize / 2, shipSize, shipSize);
       ctx.restore();
       // highlight ring around the ball + a specular arc, top-left — the

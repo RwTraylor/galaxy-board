@@ -303,6 +303,20 @@ the old code at the exact coordinates the hunt found, pass on the
 fixed code). Ball stays 27.5px; round timer, multiball, and the
 black-hole event are unchanged.
 
+## Ball resize — BUILT 2026-11-26 (verified, see above)
+
+Ricket played the 2.5x ball and said: "Make it smaller by a 3rd."
+Radius 27.5 → **18.3** (27.5 × 2/3). Ship sprite, flame, glow,
+highlight ring, and comet tail all scaled by 2/3 with it. Flipper
+pivots back to 150/330 — drain gap ~48px, about 1.3x the ~37px ball.
+Outlane mouths widened to ~39px, just wider than the ball: a ball
+centered on the gap threads it and drains, a ball rolling along the
+wall bridges to the flipper — an outlane soak measured 29% drains,
+44% bridged to the flipper. The stall fix (anti-stall kick +
+safety-net nudge) is unchanged; the full stall hunt re-run at the new
+size found **0 stalls**. Tests updated: phase3-1 (16) and stall (9)
+now assert the 18.3px ball and the new clearances.
+
 ## Remaining (not Phase 2)
 
 - **Tuning:** flipper feel, lake forgiveness — from real play.

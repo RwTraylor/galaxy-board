@@ -24,7 +24,7 @@ function playingSim() {
 }
 
 /* ---- Bigger ball -------------------------------------------------------- */
-check('BALL_R is 27.5 (was 11, now 2.5x)', g.BALL_R === 27.5, 'BALL_R=' + g.BALL_R);
+check('BALL_R is 18.3 (was 27.5, one third smaller)', g.BALL_R === 18.3, 'BALL_R=' + g.BALL_R);
 
 /* The bigger ball must never get STUCK in a gap it used to fit. A ball
    may bounce off the funnel corners and go back up-table — that is normal
