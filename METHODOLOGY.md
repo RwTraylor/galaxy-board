@@ -13,7 +13,7 @@ migrate, ramps open and close, and a black hole wakes up at 0:40.
 - HTML5 Canvas + vanilla JavaScript, **zero dependencies, no build step,
   no runtime network calls**. Built in JetBrains WebStorm with an
   AI-assisted workflow (see `AI_SHOWCASE.md`).
-- Sound: WebAudio-synthesized effects only. No music, no audio files.
+- Sound: WebAudio-synthesized SFX plus a quiet background synth loop (100 BPM, Am–F–C–G pad + bass pulse) under the effects, with a mute toggle. No audio files.
 - The concept board image is the playfield background
   (`assets/table-bg.webp`), pre-rendered once at load and blitted per
   frame; the ship, bumper flashes, black-hole swirl, slime animation,
@@ -86,8 +86,9 @@ scores save locally per device.
 ```bash
 node --check game.js                 # syntax OK
 node test/test-physics.js            # 40 assertions, ALL PASSED
-node test/test-phase2.js             # 43 assertions, ALL PASSED
-node /tmp/draw-smoke.js              # 41 attract frames + Mission Card render with QR
+node test/test-phase2.js             # 49 assertions, ALL PASSED
+node test/test-phase3.js             # 27 assertions, ALL PASSED (Phase 3: bigger ball, multiball, black-hole event)
+node test/draw-smoke.js              # headless Chromium: attract mode, black-hole event + multiball, Mission Card render
 python3 build-single.py              # regenerate galaxy-board-play.html
 grep -c http galaxy-board-play.html  # 0 — zero external URLs
 ```

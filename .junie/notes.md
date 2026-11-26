@@ -1,4 +1,4 @@
-# Junie work notes — Galaxy Board
+# Junie work notes — SKYPIN
 
 Session log of AI-assisted builds in this WebStorm project. Ricket directed
 every creative decision; the AI agent implemented and verified.

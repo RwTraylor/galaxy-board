@@ -1,4 +1,4 @@
-# Junie guidelines — Galaxy Board
+# Junie guidelines — SKYPIN
 
 How the AI assistant (Junie) works on this project. These are the standing
 rules for every task in this repo; Ricket set them, Junie follows them.

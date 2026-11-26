@@ -98,7 +98,9 @@ at phone (390×844), tablet (820×1180) and desktop (1440×900) widths.
 | `build-single.py` | Builds `galaxy-board-play.html` (inlines CSS + JS, embeds the art as base64) |
 | `galaxy-board-play.html` | Single self-contained file — open it anywhere, no server needed |
 | `test/test-physics.js` | Headless node smoke tests (see below) |
-| `test/test-phase2.js` | Phase 2 headless tests: SCOREBREAK, storm, jackpot, challenge, champion, QR (43 assertions) |
+| `test/test-phase2.js` | Phase 2 headless tests: SCOREBREAK, storm, jackpot, challenge, champion, QR (49 assertions) |
+| `test/test-phase3.js` | Phase 3 headless tests: bigger ball, multiball, black-hole event (27 assertions) |
+| `test/draw-smoke.js` | Headless Chromium draw smoke: attract mode, black-hole event + multiball, Mission Card render |
 | `README.md` | This file |
 
 ## Verification (proof, not promises)
@@ -106,8 +108,9 @@ at phone (390×844), tablet (820×1180) and desktop (1440×900) widths.
 ```bash
 node --check game.js            # syntax
 node test/test-physics.js       # 40 headless assertions
-node test/test-phase2.js        # 43 headless assertions (Phase 2)
-node /tmp/draw-smoke.js         # 40 rendered frames incl. attract mode + Mission Card render with QR
+node test/test-phase2.js        # 49 headless assertions (Phase 2)
+node test/test-phase3.js        # 27 headless assertions (Phase 3)
+node test/draw-smoke.js         # headless Chromium: attract mode, black-hole event + multiball, Mission Card render
 python3 build-single.py         # regenerate galaxy-board-play.html
 grep -c http galaxy-board-play.html   # 0 — zero external URLs
 ```
@@ -125,6 +128,17 @@ left, pulls toward the hole, ends after 10s; hot lane pays base 900 in the
 storm; all lanes lit arms the +2,500 mothership jackpot (no +1,000) and a
 shift cannot close the armed ramp; `parseChallenge` parsing; champion
 pass-the-crown logic; QR matrix finder patterns + quiet zone.
+Phase 3: bigger ball (radius 11) threads both outlane gaps and the drain
+channel; a ball in the hole's core triggers the event (swallow → flat
++1,000 → 10s payout window → spit-back alive, never a drain); cooldown
+blocks an instant re-trigger and allows one after it expires; the event
+launches multiball (3 ships live, counted in stats); draining one ship
+keeps the round going, draining the primary during multiball neither ends
+nor serves, the last drain serves the next ball, timer expiry ends the
+round; bumpers pay double and the hot lane pays triple during the event
+window. The draw smoke drives the real build in headless Chromium:
+attract mode, the black-hole event with multiball, and the Mission Card
+with its MULTIBALL line — no page exceptions.
 
 What the tests cover: 10,000-step chaotic play (ball stays in bounds, no
 NaN, score finite); directed bumper / lane / slingshot / flipper collision
@@ -185,6 +199,30 @@ and outlane width are the three things to judge first.
   (MIT), cleaned of all URLs and inlined into game.js.
 - **Debug hook:** `window.__gb = { sim(), startRound, startTournamentRound, tourney() }`
   for headless demo-video capture; browser-only, no UI, no network.
+
+## Phase 3 — BUILT 2026-11-26 (verified, see above)
+
+Real players tested it — "it's a hit" — and asked for three things:
+
+- **Bigger ball:** radius 8 → 11 (+37%), ship sprite 56 → 76px, flame
+  and glow scaled with it. Outlane gaps widened (20 → 26px between the
+  funnel ends) so the bigger ball still threads them; the 240 Hz step
+  still guarantees no tunneling (5.4px per tick < 11px radius).
+- **Multiball:** the black-hole event launches 2 extra ships (3 in play).
+  Balls drain individually; the round continues while any ship is live,
+  and the next ball only serves when the table is empty. Rounds stay
+  60 seconds — the game lasts longer because balls survive longer and
+  there are three of them. HUD shows ● for ships in play and ▲ for
+  ships in reserve; the Mission Card reports MULTIBALL xN.
+- **Black-hole event:** a ball that reaches the hole's core is swallowed
+  — it spirals into the center while the board dims, the portal ring
+  opens, the swirl intensifies, and the screen shakes. Then the event
+  pays out: flat +1,000, event-horizon lane triple and ALL bumpers
+  double for 10s, and multiball launches. The swallowed ball is always
+  spat back out through the warp corridor (downward, lake-immune) — the
+  hole never drains. 10s cooldown between events. The 0:40 storm still
+  works and can trigger the event; a direct hit outside the storm can
+  too. New SFX: hole-open sweep, payout chime, multiball blips.
 
 ## Remaining (not Phase 2)
 

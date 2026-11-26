@@ -2277,10 +2277,11 @@ var qrcode = function() {
 var W = 480;                 // logical playfield width
 var H = 800;                 // logical playfield height
 var GRAVITY = 1500;          // px / s^2
-var BALL_R = 8;
+var BALL_R = 11;
 var MAX_SPEED = 1300;        // px / s (keeps the fixed timestep honest)
 // 240 Hz fixed step: at MAX_SPEED the ball moves 5.4px per tick, less than
-// its own radius (8px). That is what guarantees it can never tunnel through
+// its own radius (11px since Phase 3 — bigger ball, still tunnel-proof).
+// That is what guarantees it can never tunnel through
 // a wall — a 120 Hz step let a 1300 px/s ball jump the line and get pushed
 // out the wrong side (found by the node smoke test, 2026-11-26).
 var STEP = 1 / 240;          // fixed physics timestep
@@ -2395,12 +2396,13 @@ function buildWalls() {
     { x1: 456, y1: 150, x2: 456, y2: 800, rest: 0.45 },
     // left funnel, segment 1 (delivers balls toward the outlane gap)
     { x1: 24, y1: 550, x2: 76, y2: 592, rest: 0.45 },
-    // left funnel, segment 2 (outlane gap sits between the two segments)
-    { x1: 92, y1: 604, x2: 150, y2: 650, rest: 0.45 },
+    // left funnel, segment 2 (outlane gap sits between the two segments;
+    // widened in Phase 3 so the bigger 11px ball still threads it)
+    { x1: 97, y1: 608, x2: 150, y2: 650, rest: 0.45 },
     // right funnel, segment 1
     { x1: 456, y1: 550, x2: 404, y2: 592, rest: 0.45 },
-    // right funnel, segment 2
-    { x1: 388, y1: 604, x2: 330, y2: 650, rest: 0.45 }
+    // right funnel, segment 2 (widened in Phase 3, same as the left)
+    { x1: 383, y1: 608, x2: 330, y2: 650, rest: 0.45 }
   ];
 }
 
@@ -2497,6 +2499,12 @@ function createSim() {
     stormT: 0,                // >0 while the storm pulls (10s)
     stormDone: false,         // once per round
     holeActive: false,        // the black hole is pulling
+    // Phase 3 — black-hole event + multiball
+    holeEventT: 0,            // >0 while the event payout window runs (10s)
+    holeCooldown: 0,          // seconds until the hole can swallow again
+    holeShake: 0,             // seconds of screen shake left
+    multiballLaunches: 0,     // multiball launches this round
+    extraBalls: [],           // multiball ships beyond the primary ball
     // Phase 2 — mothership jackpot (all lanes lit arms it)
     mothershipAvailable: false, // jackpot armed: ramp hit pays +2,500
     // Slime Lake (lower table): catches ships, launches them back with a splat
@@ -2505,8 +2513,8 @@ function createSim() {
     slimeTime: 0,             // >0 while bumpers pay double (10s)
     particles: [],            // splash / burst particles {x,y,vx,vy,life,max,color,size}
     popups: [],               // floating score text {x,y,text,life,color,size}
-    stats: { bumpers: 0, lanes: 0, ramps: 0, slings: 0, drains: 0, shifts: 0, lake: 0, jackpots: 0, mothership: 0 },
-    ball: { x: 240, y: 64, vx: 0, vy: 0, live: false, trail: [], caught: false, lakeImmune: 0 },
+    stats: { bumpers: 0, lanes: 0, ramps: 0, slings: 0, drains: 0, shifts: 0, lake: 0, jackpots: 0, mothership: 0, multiball: 0 },
+    ball: { x: 240, y: 64, vx: 0, vy: 0, live: false, trail: [], caught: false, lakeImmune: 0, swallowed: 0 },
     serveTimer: 0,            // delay before serving the next ball
     gameOverAt: 0,
     walls: buildWalls(),
@@ -2546,7 +2554,8 @@ function buildLake() {
     cooldown: 0,      // seconds until it can catch again
     ripple: 0,        // 1 -> 0 expanding ripple ring after a launch
     sinkT: 0,         // seconds the current ship has been sinking
-    sinking: false
+    sinking: false,
+    ball: null,       // the ship currently sinking (null when idle)
   };
 }
 
@@ -2572,6 +2581,7 @@ function addPopup(sim, x, y, text, color, size) {
 /* ------------------------------ the lake catch & launch ------------------- */
 function catchInLake(sim, ball) {
   var lake = sim.lake;
+  lake.ball = ball;
   ball.caught = true;
   ball.vx = 0; ball.vy = 0;
   lake.sinking = true;
@@ -2581,11 +2591,12 @@ function catchInLake(sim, ball) {
   sim.events.push({ type: 'splatCatch', x: ball.x, y: lake.y });
 }
 
-function launchFromLake(sim) {
+function launchFromLake(sim, ball) {
   var lake = sim.lake;
-  var ball = sim.ball;
+  ball = ball || sim.ball;
   ball.caught = false;
   lake.sinking = false;
+  lake.ball = null;
   lake.cooldown = 1.0;
   ball.lakeImmune = 0.6;
   // fair readable launch: up and toward the side the ship came from
@@ -2614,6 +2625,7 @@ function launchFromLake(sim) {
 function checkLake(sim, ball) {
   var lake = sim.lake;
   if (!ball.live || ball.caught || lake.cooldown > 0 || ball.lakeImmune > 0) return;
+  if (lake.sinking && ball !== lake.ball) return; // lake is busy with another ship
   if (ball.vy <= 0) return; // only catch ships falling into it
   var nx = (ball.x - lake.x) / lake.rx;
   var ny = (ball.y - lake.y) / lake.ry;
@@ -2630,10 +2642,11 @@ function payoutMult(sim) {
   if (sim.championMode) mult *= 1.25;
   return mult;
 }
-function award(sim, base, kind) {
+function award(sim, base, kind, ball) {
   var pts = Math.round(base * payoutMult(sim));
   sim.score += pts;
-  sim.events.push({ type: 'score', kind: kind, pts: pts, x: sim.ball.x, y: sim.ball.y });
+  var b = ball || sim.ball;
+  sim.events.push({ type: 'score', kind: kind, pts: pts, x: b.x, y: b.y });
   return pts;
 }
 
@@ -2647,30 +2660,34 @@ function hitCombo(sim) {
 
 /* ------------------------------ ball serving ------------------------------ */
 function serveBall(sim) {
-  sim.ball.x = 240;
-  sim.ball.y = 64;
-  sim.ball.vx = rand(-40, 40);
-  sim.ball.vy = 0;
-  sim.ball.live = true;
-  sim.ball.caught = false;
-  sim.ball.lakeImmune = 0;
-  sim.ball.trail.length = 0;
+  sim.ball = newBall(240, 64, rand(-40, 40), 0);
   sim.events.push({ type: 'serve' });
 }
 
-function drainBall(sim) {
-  sim.ball.live = false;
+function drainBall(sim, ball) {
+  ball = ball || sim.ball;
+  ball.live = false;
   sim.stats.drains++;
   sim.combo = 0;
   sim.comboTimer = 0;
   sim.events.push({ type: 'drain' });
-  // reset lane lights for the next ball
-  sim.lanes.forEach(function (l) { l.lit = false; });
-  sim.lanesLit = 0;
+  if (ball === sim.ball) {
+    // primary ball drained: reset lane lights for the next ball
+    sim.lanes.forEach(function (l) { l.lit = false; });
+    sim.lanesLit = 0;
+    if (sim.state === 'playing') sim.ballsLeft--;
+  } else {
+    // a multiball extra drained: take it off the table
+    var i = sim.extraBalls.indexOf(ball);
+    if (i >= 0) sim.extraBalls.splice(i, 1);
+  }
   if (sim.state === 'playing') {
-    sim.ballsLeft--;
-    if (sim.ballsLeft <= 0 || sim.roundTime <= 0) endRound(sim);
-    else sim.serveTimer = 0.7;
+    // the round only ends (or serves) when the table is empty — while
+    // any multiball ship is still live, play continues.
+    if (!anyBallLive(sim)) {
+      if (sim.ballsLeft <= 0 || sim.roundTime <= 0) endRound(sim);
+      else sim.serveTimer = 0.7;
+    }
   } else {
     sim.serveTimer = 0.8; // attract mode: keep the ghost ball coming
   }
@@ -2680,6 +2697,94 @@ function endRound(sim) {
   sim.state = 'gameover';
   sim.gameOverAt = sim.time;
   sim.events.push({ type: 'gameover', score: sim.score });
+}
+
+
+/* ------------------------------ black-hole event + multiball ------------ */
+/* Phase 3. A ball that reaches the hole's core is swallowed: it spirals
+   into the center, the board opens, and the event pays out — +1,000,
+   event-horizon lane triple for 10s, ALL bumpers double for 10s, and
+   multiball (2 extra ships, 3 in play total). The swallowed ball is
+   ALWAYS spat back out through the warp corridor — the hole never drains.
+   Cooldown keeps it from re-triggering instantly. */
+function newBall(x, y, vx, vy) {
+  return { x: x, y: y, vx: vx, vy: vy, live: true, trail: [], caught: false, lakeImmune: 0, swallowed: 0 };
+}
+function allBalls(sim) {
+  return [sim.ball].concat(sim.extraBalls);
+}
+function liveBallCount(sim) {
+  var n = 0;
+  allBalls(sim).forEach(function (b) { if (b.live) n++; });
+  return n;
+}
+function anyBallLive(sim) { return liveBallCount(sim) > 0; }
+
+function triggerHoleEvent(sim, ball) {
+  if (sim.holeCooldown > 0 || ball.swallowed > 0) return false;
+  ball.swallowed = 0.9; // seconds spiraling into the center
+  ball.vx = 0; ball.vy = 0;
+  sim.holeCooldown = 10;
+  sim.holeShake = 0.6;
+  addPopup(sim, W / 2, 300, 'BLACK HOLE EVENT', '#b44dff', 30);
+  spawnParticles(sim, BLACK_HOLE.x, BLACK_HOLE.y, 24, '#b44dff', 320);
+  spawnParticles(sim, BLACK_HOLE.x, BLACK_HOLE.y, 12, '#00f0ff', 260);
+  sim.events.push({ type: 'holeEvent', x: BLACK_HOLE.x, y: BLACK_HOLE.y });
+  return true;
+}
+
+/* Spiral the swallowed ball into the hole's center, then pay out. */
+function stepSwallow(sim, ball, dt) {
+  ball.swallowed -= dt;
+  var ang = Math.atan2(ball.y - BLACK_HOLE.y, ball.x - BLACK_HOLE.x) + dt * 9;
+  var r = Math.max(0, dist(ball.x, ball.y, BLACK_HOLE.x, BLACK_HOLE.y) - 260 * dt);
+  ball.x = BLACK_HOLE.x + Math.cos(ang) * r;
+  ball.y = BLACK_HOLE.y + Math.sin(ang) * r * 0.8;
+  ball.trail.push({ x: ball.x, y: ball.y });
+  if (ball.trail.length > 16) ball.trail.shift();
+  if (ball.swallowed > 0) return;
+  ball.swallowed = 0;
+  // payout: flat +1,000, then the 10-second event window
+  sim.score += 1000;
+  sim.holeEventT = 10;
+  addPopup(sim, BLACK_HOLE.x, BLACK_HOLE.y - 60, 'BLACK HOLE +1,000', '#b44dff', 22);
+  spawnParticles(sim, BLACK_HOLE.x, BLACK_HOLE.y, 30, '#b44dff', 380);
+  spawnParticles(sim, BLACK_HOLE.x, BLACK_HOLE.y, 16, '#00f0ff', 300);
+  launchMultiball(sim);
+  // the swallowed ball is ALWAYS spat back out through the warp corridor
+  ball.x = BLACK_HOLE.x;
+  ball.y = BLACK_HOLE.y;
+  ball.vx = rand(-160, 160);
+  ball.vy = 520;
+  ball.lakeImmune = 0.7; // don't let the lake catch it on the way out
+  sim.events.push({ type: 'holePayout', x: BLACK_HOLE.x, y: BLACK_HOLE.y });
+}
+
+/* Multiball: top the table up to 3 live ships, served from the top. */
+function launchMultiball(sim) {
+  var live = liveBallCount(sim);
+  if (live >= 3) return false;
+  var spots = [225, 255];
+  var added = 0;
+  while (live + added < 3 && added < spots.length) {
+    sim.extraBalls.push(newBall(spots[added], 64, rand(-60, 60), 0));
+    added++;
+  }
+  if (added === 0) return false;
+  sim.stats.multiball++;
+  sim.multiballLaunches++;
+  addPopup(sim, W / 2, 380, 'MULTIBALL!', '#00f0ff', 28);
+  spawnParticles(sim, 240, 64, 20, '#00f0ff', 300);
+  sim.events.push({ type: 'multiball' });
+  return true;
+}
+
+/* Time: every ball in play drains and the round ends. */
+function drainAllBalls(sim) {
+  sim.extraBalls.forEach(function (b) { if (b.live) sim.stats.drains++; b.live = false; });
+  sim.extraBalls.length = 0;
+  if (sim.ball.live) drainBall(sim, sim.ball);
+  else endRound(sim);
 }
 
 /* ------------------------------ SCOREBREAK -------------------------------- */
@@ -2707,9 +2812,13 @@ function maybeScorebreak(sim) {
 function startShift(sim) {
   // Fairness rule (concept doc): never shift while the ball is in the top
   // third at speed — defer one second and re-check.
-  var b = sim.ball;
-  var speed = Math.sqrt(b.vx * b.vx + b.vy * b.vy);
-  if (b.live && b.y < 270 && speed > 500) {
+  // with multiball, ANY live ball in the top third at speed defers it
+  var defer = false;
+  allBalls(sim).forEach(function (b) {
+    var speed = Math.sqrt(b.vx * b.vx + b.vy * b.vy);
+    if (b.live && b.y < 270 && speed > 500) defer = true;
+  });
+  if (defer) {
     sim.shiftPending = true;
     sim.shiftTimer = 1;
     return;
@@ -2795,7 +2904,8 @@ function collideBumper(sim, ball, bm) {
   sim.stats.bumpers++;
   hitCombo(sim);
   // SLIME TIME: bumpers pay double for 10 seconds
-  award(sim, sim.slimeTime > 0 ? 200 : 100, 'bumper');
+  // SLIME TIME or the black-hole event: bumpers pay double for 10 seconds
+  award(sim, (sim.slimeTime > 0 || sim.holeEventT > 0) ? 200 : 100, 'bumper', ball);
   sim.events.push({ type: 'bumper', x: bm.x, y: bm.y });
   return true;
 }
@@ -2898,8 +3008,11 @@ function stepSim(sim, inputs, dt) {
   /* ---- slime lake timers ---- */
   if (sim.lake.cooldown > 0) sim.lake.cooldown -= dt;
   if (sim.lake.ripple > 0) sim.lake.ripple = Math.max(0, sim.lake.ripple - dt * 1.4);
-  if (sim.ball.lakeImmune > 0) sim.ball.lakeImmune -= dt;
+  allBalls(sim).forEach(function (b) { if (b.lakeImmune > 0) b.lakeImmune -= dt; });
   if (sim.slimeTime > 0) sim.slimeTime -= dt;
+  if (sim.holeEventT > 0) sim.holeEventT -= dt;
+  if (sim.holeCooldown > 0) sim.holeCooldown -= dt;
+  if (sim.holeShake > 0) sim.holeShake -= dt;
 
   /* ---- Phase 2 timers: storm + SCOREBREAK (hole closes when both end) ---- */
   if (sim.stormT > 0) {
@@ -2938,7 +3051,7 @@ function stepSim(sim, inputs, dt) {
     sim.roundTime -= dt;
     if (sim.roundTime <= 0) {
       sim.roundTime = 0;
-      if (sim.ball.live) drainBall(sim); else endRound(sim);
+      drainAllBalls(sim);
     }
     if (sim.state === 'playing') {
       // storm: at 0:40 (20s left) the black hole wakes for 10 seconds.
@@ -2960,20 +3073,23 @@ function stepSim(sim, inputs, dt) {
   if (sim.shiftWarn > 0) sim.shiftWarn -= dt;
 
   /* ---- serve scheduling ---- */
-  if (!sim.ball.live && sim.serveTimer > 0) {
+  if (!sim.ball.live && sim.extraBalls.length === 0 && sim.serveTimer > 0) {
     sim.serveTimer -= dt;
     if (sim.serveTimer <= 0 && (sim.state === 'playing' || sim.state === 'menu')) {
       serveBall(sim);
     }
   }
 
-  /* ---- ball physics ---- */
-  var ball = sim.ball;
-  if (ball.live && ball.caught) {
+  /* ---- ball physics: primary ball + any multiball extras ---- */
+  var balls = allBalls(sim);
+  for (var bi = 0; bi < balls.length; bi++) {
+    var ball = balls[bi];
+    if (ball.live && ball.swallowed > 0) { stepSwallow(sim, ball, dt); continue; }
+    if (ball.live && ball.caught) {
     // sinking in the slime lake: stretch, then launch (see launchFromLake)
     sim.lake.sinkT += dt;
     ball.y = Math.min(ball.y + 28 * dt, sim.lake.y + 10);
-    if (sim.lake.sinkT >= 0.5) launchFromLake(sim);
+    if (sim.lake.sinkT >= 0.5) launchFromLake(sim, ball);
   } else if (ball.live) {
     ball.vy += GRAVITY * dt;
 
@@ -3015,7 +3131,7 @@ function stepSim(sim, inputs, dt) {
         s.flash = 1;
         sim.stats.slings++;
         hitCombo(sim);
-        award(sim, 50, 'sling');
+        award(sim, 50, 'sling', ball);
         sim.events.push({ type: 'sling', side: s.side });
       }
     });
@@ -3070,7 +3186,7 @@ function stepSim(sim, inputs, dt) {
             addPopup(sim, r.x, r.y - 44, 'WARP BONUS +2,500', '#ffe600', 22);
             sim.events.push({ type: 'jackpot', x: r.x, y: r.y });
           } else {
-            award(sim, 500, 'ramp');
+            award(sim, 500, 'ramp', ball);
           }
           // ride the ramp: bend the ball down and toward the middle
           ball.vx = (240 - ball.x) * 1.2;
@@ -3100,14 +3216,14 @@ function stepSim(sim, inputs, dt) {
     sim.lanes.forEach(function (l) {
       if (l.cooldown <= 0 && dist(ball.x, ball.y, l.x, l.y) < l.r + BALL_R) {
         l.cooldown = 1.0;
-        var pts = (l.hot && (sim.stormT > 0 || sim.scorebreakT > 0)) ? 900 : (l.hot ? 300 : 150);
+        var pts = (l.hot && (sim.stormT > 0 || sim.scorebreakT > 0 || sim.holeEventT > 0)) ? 900 : (l.hot ? 300 : 150);
         if (!l.lit) {
           l.lit = true;
           sim.lanesLit++;
         }
         sim.stats.lanes++;
         hitCombo(sim);
-        award(sim, pts, 'lane');
+        award(sim, pts, 'lane', ball);
         sim.events.push({ type: 'lane', letter: l.letter, hot: l.hot });
         // all three lit = mothership jackpot armed (no +1,000 any more):
         // the mothership ramp is forced open with a gold beacon until the
@@ -3140,7 +3256,16 @@ function stepSim(sim, inputs, dt) {
     }
 
     // drain: below the flippers, out of the table
-    if (ball.y - BALL_R > H) drainBall(sim);
+    if (ball.y - BALL_R > H) drainBall(sim, ball);
+
+    // black-hole event: a ball that reaches the hole's core is swallowed.
+    // The storm drags balls here; a direct hit outside the storm works too.
+    if (ball.live && !(ball.swallowed > 0) && sim.holeCooldown <= 0) {
+      var hx = (ball.x - BLACK_HOLE.x) / BLACK_HOLE.rx;
+      var hy = (ball.y - BLACK_HOLE.y) / BLACK_HOLE.ry;
+      if (hx * hx + hy * hy < 0.09) triggerHoleEvent(sim, ball);
+    }
+  }
   }
 
   // SCOREBREAK crossing check (once per tick is within 1/240s of the hit).
@@ -3180,6 +3305,8 @@ if (typeof module !== 'undefined' && module.exports) {
     parseChallenge: parseChallenge, buildChallengeUrl: buildChallengeUrl,
     nextChampion: nextChampion, qrMatrix: qrMatrix, drawQRCode: drawQRCode,
     triggerScorebreak: triggerScorebreak, maybeScorebreak: maybeScorebreak,
+    triggerHoleEvent: triggerHoleEvent, launchMultiball: launchMultiball,
+    drainBall: drainBall, liveBallCount: liveBallCount, allBalls: allBalls,
     MUSIC_BPM: MUSIC_BPM, MUSIC_BARS: MUSIC_BARS,
     MUSIC_LOOP_STEPS: MUSIC_LOOP_STEPS,
     musicChordForBar: musicChordForBar, musicBassForBar: musicBassForBar
@@ -3350,6 +3477,21 @@ if (isBrowser) (function () {
         thud();
         blip(800, 100, 0.4, 'sawtooth', 0.14);
         setTimeout(function () { blip(1200, 200, 0.25, 'square', 0.1); }, 120);
+        break;
+      case 'holeEvent': // the hole opens: deep falling sweep + low thud
+        duckMusic();
+        thud();
+        blip(300, 40, 0.7, 'sawtooth', 0.16);
+        setTimeout(function () { blip(1200, 300, 0.3, 'square', 0.1); }, 500);
+        break;
+      case 'holePayout': // spit-back + payout chime
+        blip(500, 2000, 0.25, 'square', 0.14);
+        setTimeout(function () { blip(1000, 2000, 0.2, 'square', 0.12); }, 140);
+        break;
+      case 'multiball': // ascending triple blip
+        [700, 1000, 1400].forEach(function (f, i) {
+          setTimeout(function () { blip(f, f, 0.09, 'square', 0.13); }, i * 80);
+        });
         break;
     }
   }
@@ -4052,6 +4194,9 @@ if (isBrowser) (function () {
 
   /* ------------------------------ table rendering ------------------------- */
   function drawTable() {
+    ctx.save();
+    // screen shake while the black-hole event opens
+    if (sim.holeShake > 0) ctx.translate((Math.random() - 0.5) * 8, (Math.random() - 0.5) * 8);
     if (bgReady) {
       ctx.drawImage(bgCanvas, 0, 0, W, H);
     } else {
@@ -4082,9 +4227,15 @@ if (isBrowser) (function () {
     // is the motion. The swirl speeds up and the glow strengthens while
     // the hole is pulling (storm or SCOREBREAK).
     var bh = BLACK_HOLE;
+    var holeEvent = sim.holeEventT > 0 || allBalls(sim).some(function (b) { return b.live && b.swallowed > 0; });
     var holeOn = sim.holeActive && (sim.stormT > 0 || sim.scorebreakT > 0);
-    blitGlow(bh.x, bh.y, 60, '#b44dff', holeOn ? 0.55 : 0.25);
-    var swirlSpeed = holeOn ? 2.2 : 0.5;
+    // the board dims while the event runs, then the hole opens wide
+    if (holeEvent) {
+      ctx.fillStyle = 'rgba(8,0,24,0.28)';
+      ctx.fillRect(0, 0, W, H);
+    }
+    blitGlow(bh.x, bh.y, holeEvent ? 95 : 60, '#b44dff', holeEvent ? 0.85 : (holeOn ? 0.55 : 0.25));
+    var swirlSpeed = holeEvent ? 4.5 : (holeOn ? 2.2 : 0.5);
     for (var ai = 0; ai < 3; ai++) {
       var a0 = sim.time * swirlSpeed + ai * (Math.PI * 2 / 3);
       ctx.strokeStyle = ai === 0 ? '#ff2bd6' : (ai === 1 ? '#b44dff' : '#00f0ff');
@@ -4100,6 +4251,14 @@ if (isBrowser) (function () {
     ctx.beginPath();
     ctx.ellipse(bh.x, bh.y, bh.rx, bh.ry, bh.tilt, 0, Math.PI * 2);
     ctx.stroke();
+    // the portal ring opens while the event runs
+    if (holeEvent) {
+      ctx.strokeStyle = 'rgba(255,43,214,0.9)';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.ellipse(bh.x, bh.y, bh.rx + 16, bh.ry + 12, bh.tilt, 0, Math.PI * 2);
+      ctx.stroke();
+    }
 
     // Warp corridor: faint guide rails from the black hole down toward
     // the lake, with three green chevrons pulsing up the corridor.
@@ -4281,8 +4440,10 @@ if (isBrowser) (function () {
       ctx.stroke();
       ctx.globalAlpha = 1;
     }
-    if (lake.sinking && sim.ball.live) {
-      var by = sim.ball.y, bx = sim.ball.x;
+    var sinkBall = null;
+    allBalls(sim).forEach(function (b) { if (b.caught) sinkBall = b; });
+    if (lake.sinking && sinkBall) {
+      var by = sinkBall.y, bx = sinkBall.x;
       ctx.fillStyle = '#39ff6a';
       ctx.beginPath();
       ctx.moveTo(bx - 10, lake.y - 4);
@@ -4353,23 +4514,24 @@ if (isBrowser) (function () {
       neonLine(fl.px, fl.py, tx, ty, col, 2);
     });
 
-    // the ball: pre-rendered ship sprite, live flickering flame, trail
-    var ball = sim.ball;
-    if (ball.live) {
+    // the balls: bigger pre-rendered ship sprites (76px), flames, trails.
+    // A swallowed ball shrinks as it spirals into the hole.
+    allBalls(sim).forEach(function (ball) {
+      if (!ball.live) return;
       var tr = ball.trail;
       for (var i = 0; i < tr.length; i++) {
         var a = (i / tr.length) * 0.5;
         ctx.globalAlpha = a;
         ctx.fillStyle = '#00f0ff';
-        ctx.beginPath(); ctx.arc(tr[i].x, tr[i].y, 3 + (i / tr.length) * 3, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(tr[i].x, tr[i].y, 4 + (i / tr.length) * 4, 0, Math.PI * 2); ctx.fill();
       }
       ctx.globalAlpha = 1;
-      blitGlow(ball.x, ball.y, 8, '#00f0ff', 0.25);
+      blitGlow(ball.x, ball.y, 11, '#00f0ff', 0.25);
       var ang = Math.atan2(ball.vy, ball.vx);
       var spd = Math.sqrt(ball.vx * ball.vx + ball.vy * ball.vy);
       var fl = spd > 60 ? 6 + Math.random() * 6 : 0;
       if (fl > 0) {
-        var fbx = ball.x - Math.cos(ang) * 9, fby = ball.y - Math.sin(ang) * 9;
+        var fbx = ball.x - Math.cos(ang) * 12, fby = ball.y - Math.sin(ang) * 12;
         ctx.fillStyle = '#ff9500';
         ctx.beginPath();
         ctx.moveTo(fbx + Math.cos(ang + 2.5) * 5, fby + Math.sin(ang + 2.5) * 5);
@@ -4386,9 +4548,11 @@ if (isBrowser) (function () {
       ctx.save();
       ctx.translate(ball.x, ball.y);
       ctx.rotate(ang);
-      ctx.drawImage(sim.championMode ? goldShipSprite : shipSprite, -28, -28, 56, 56);
+      var shipScale = ball.swallowed > 0 ? (0.4 + 0.6 * (ball.swallowed / 0.9)) : 1;
+      var shipSize = 76 * shipScale;
+      ctx.drawImage(sim.championMode ? goldShipSprite : shipSprite, -shipSize / 2, -shipSize / 2, shipSize, shipSize);
       ctx.restore();
-    }
+    });
 
     // splash particles
     sim.particles.forEach(function (p) {
@@ -4414,6 +4578,13 @@ if (isBrowser) (function () {
       pixelText('SCOREBREAK ' + Math.ceil(sim.scorebreakT) + 's', W / 2, 440, 24, '#ffe600');
     }
 
+    // BLACK HOLE EVENT banner (live countdown while the payout window runs)
+    if (sim.holeEventT > 0) {
+      pixelText('BLACK HOLE EVENT ' + Math.ceil(sim.holeEventT) + 's', W / 2, 410, 24, '#b44dff');
+    } else if (allBalls(sim).some(function (b) { return b.live && b.swallowed > 0; })) {
+      pixelText('BLACK HOLE EVENT!', W / 2, 410, 26, '#b44dff');
+    }
+
     // shift warning banner
     if (sim.shiftWarn > 0) {
       var blink = (Math.floor(sim.time * 8) % 2 === 0);
@@ -4437,13 +4608,15 @@ if (isBrowser) (function () {
     vg.addColorStop(1, 'rgba(0,0,0,0.45)');
     ctx.fillStyle = vg;
     ctx.fillRect(0, 0, W, H);
+    ctx.restore();
   }
 
   /* ------------------------------ HUD + overlays -------------------------- */
   function drawHUD() {
     hudScore.textContent = sim.score.toLocaleString();
     hudTime.textContent = sim.state === 'playing' ? Math.ceil(sim.roundTime) + 's' : '60s';
-    hudBalls.textContent = '▲'.repeat(Math.max(sim.ballsLeft, 0)) || '—';
+    // ● = ships in play, ▲ = ships still in reserve
+    hudBalls.textContent = ('●'.repeat(liveBallCount(sim)) + '▲'.repeat(Math.max(sim.ballsLeft, 0))) || '—';
     if (sim.slimeTime > 0) {
       hudCombo.textContent = 'SLIME TIME!';
       hudCombo.classList.add('hot');
@@ -4522,7 +4695,8 @@ if (isBrowser) (function () {
     if (overStats) {
       overStats.innerHTML = 'BEST COMBO x' + sim.bestCombo +
         '<br>JACKPOTS ' + sim.stats.jackpots +
-        '<br>MOTHERSHIPS ' + sim.stats.mothership;
+        '<br>MOTHERSHIPS ' + sim.stats.mothership +
+        (sim.stats.multiball > 0 ? '<br>MULTIBALL x' + sim.stats.multiball : '');
     }
     var rank = -1;
     for (var i = 0; i < arr.length; i++) {
