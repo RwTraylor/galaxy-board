@@ -3,7 +3,9 @@
    Cloud9 x JetBrains "Sky's the Limit" Hackathon 2026, Category 3
    Phase 1: playable core. Single-file game, ZERO dependencies, no build step,
    no network calls at runtime. All art drawn in code on HTML5 Canvas.
-   Sound: WebAudio synth effects only — blips, zaps, thuds. NO MUSIC.
+   Sound: WebAudio synth SFX (blips, zaps, thuds) plus a quiet background
+   synth loop (pad + bass, 100 BPM) with a mute toggle (M key / speaker
+   button). The music is background only — never a mechanic.
 
    Theme: 1990s arcade — aliens vs black holes vs spaceships.
    The ball is a tiny spaceship. Bumpers are alien creatures. Lanes are warp
@@ -3145,6 +3147,29 @@ function stepSim(sim, inputs, dt) {
   maybeScorebreak(sim);
 }
 
+/* ------------------------------ background music (pure data) ------------ */
+// The background loop: 100 BPM, four one-bar chords (Am – F – C – G),
+// one chord per bar, 8 eighth-note steps per bar = 32 steps per loop
+// (9.6 s, seamless). The pad plays the chord tones; the bass plays the
+// root on each beat. Frequencies in Hz. Pure data — no DOM, no audio —
+// so the node tests can check the pattern. The browser layer schedules
+// it with WebAudio. Music is background only: it never affects scoring,
+// input, or any mechanic.
+var MUSIC_BPM = 100;
+var MUSIC_STEPS_PER_BAR = 8;
+var MUSIC_BARS = 4;
+var MUSIC_LOOP_STEPS = MUSIC_STEPS_PER_BAR * MUSIC_BARS; // 32
+var MUSIC_CHORDS = [
+  { root: 110.00, pad: [220.00, 261.63, 329.63] }, // Am: A2 root; A3 C4 E4 pad
+  { root: 87.31,  pad: [174.61, 220.00, 261.63] }, // F:  F2 root; F3 A3 C4 pad
+  { root: 130.81, pad: [261.63, 329.63, 392.00] }, // C:  C3 root; C4 E4 G4 pad
+  { root: 98.00,  pad: [196.00, 246.94, 293.66] }  // G:  G2 root; G3 B3 D4 pad
+];
+function musicChordForBar(bar) {
+  return MUSIC_CHORDS[((bar % MUSIC_BARS) + MUSIC_BARS) % MUSIC_BARS];
+}
+function musicBassForBar(bar) { return musicChordForBar(bar).root; }
+
 /* Node export — the browser never needs this. */
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
@@ -3154,7 +3179,10 @@ if (typeof module !== 'undefined' && module.exports) {
     fitSize: fitSize, postureFor: postureFor,
     parseChallenge: parseChallenge, buildChallengeUrl: buildChallengeUrl,
     nextChampion: nextChampion, qrMatrix: qrMatrix, drawQRCode: drawQRCode,
-    triggerScorebreak: triggerScorebreak, maybeScorebreak: maybeScorebreak
+    triggerScorebreak: triggerScorebreak, maybeScorebreak: maybeScorebreak,
+    MUSIC_BPM: MUSIC_BPM, MUSIC_BARS: MUSIC_BARS,
+    MUSIC_LOOP_STEPS: MUSIC_LOOP_STEPS,
+    musicChordForBar: musicChordForBar, musicBassForBar: musicBassForBar
   };
 }
 
@@ -3229,13 +3257,34 @@ if (isBrowser) (function () {
   window.addEventListener('resize', applyLayout);
   if (window.ResizeObserver) new ResizeObserver(applyLayout).observe(stage);
 
-  /* ------------------------------ audio (SFX only, no music) -------------- */
+  /* ------------------------------ audio (SFX + background music) -------- */
+  // Mute state persists in localStorage. Muting silences music AND SFX
+  // together — one mute for all game audio.
+  var MUTE_KEY = 'galaxyBoardMuted';
+  function loadMuted() {
+    try { return localStorage.getItem(MUTE_KEY) === '1'; } catch (e) { return false; }
+  }
+  var muted = loadMuted();
   var AC = null;
+  var masterGain = null; // every sound (SFX + music) flows through this
+  var musicGain = null;  // music bus, into masterGain
   function audio() {
     if (!AC) {
       try { AC = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { AC = null; }
+      if (AC) {
+        masterGain = AC.createGain();
+        masterGain.gain.value = muted ? 0 : 1;
+        masterGain.connect(AC.destination);
+        musicGain = AC.createGain();
+        musicGain.gain.value = 1;
+        musicGain.connect(masterGain);
+      }
     }
-    if (AC && AC.state === 'suspended') AC.resume();
+    if (AC && AC.state === 'suspended') {
+      var rp = AC.resume();
+      if (rp && rp.then) rp.then(function () { ensureMusic(); });
+    }
+    if (AC && AC.state === 'running') ensureMusic();
     return AC;
   }
   // blip: short synth tone. freq/freq2 = optional slide, type = square|sine|sawtooth
@@ -3250,7 +3299,7 @@ if (isBrowser) (function () {
     if (freq2) o.frequency.exponentialRampToValueAtTime(Math.max(freq2, 1), t + dur);
     g.gain.setValueAtTime(vol || 0.12, t);
     g.gain.exponentialRampToValueAtTime(0.001, t + dur);
-    o.connect(g); g.connect(ac.destination);
+    o.connect(g); g.connect(masterGain || ac.destination);
     o.start(t); o.stop(t + dur + 0.02);
   }
   function thud() {
@@ -3264,7 +3313,7 @@ if (isBrowser) (function () {
     o.frequency.exponentialRampToValueAtTime(50, t + 0.18);
     g.gain.setValueAtTime(0.25, t);
     g.gain.exponentialRampToValueAtTime(0.001, t + 0.2);
-    o.connect(g); g.connect(ac.destination);
+    o.connect(g); g.connect(masterGain || ac.destination);
     o.start(t); o.stop(t + 0.22);
   }
   function sfxFor(ev) {
@@ -3286,7 +3335,8 @@ if (isBrowser) (function () {
       case 'shiftWarn': blip(700, 700, 0.08, 'square', 0.1); setTimeout(function () { blip(700, 700, 0.08, 'square', 0.1); }, 160); break;
       case 'shift': blip(300, 900, 0.25, 'sawtooth', 0.1); break;
       case 'gameover': blip(400, 90, 0.5, 'sawtooth', 0.12); break;
-      case 'scorebreak': // rising arpeggio of blips only — no music
+      case 'scorebreak': // fanfare: rising arpeggio; music dips under it
+        duckMusic();
         [600, 800, 1000, 1300, 1600].forEach(function (f, i) {
           setTimeout(function () { blip(f, f, 0.1, 'square', 0.14); }, i * 90);
         });
@@ -3302,6 +3352,92 @@ if (isBrowser) (function () {
         setTimeout(function () { blip(1200, 200, 0.25, 'square', 0.1); }, 120);
         break;
     }
+  }
+
+  /* ------------------------------ background music ------------------------ */
+  // A quiet synth loop (soft pad + gentle bass pulse, 100 BPM, 1990s
+  // arcade vibe), synthesized in WebAudio — no audio files, no downloads.
+  // Background only: it never affects scoring, input, or any mechanic.
+  // Starts only on the first user gesture (autoplay rules), keeps playing
+  // across menu, rounds, and Mission Card, and dips briefly under the
+  // SCOREBREAK fanfare. Lookahead scheduler: 100 ms ticks, 0.35 s ahead.
+  var musicOn = false;   // scheduler running
+  var musicTimer = null;
+  var musicStep = 0;     // 0..31 eighth-note steps in the loop
+  var musicNextT = 0;    // audio-clock time of the next step
+  function musicStepDur() { return 60 / MUSIC_BPM / 2; } // eighth note
+  function scheduleMusicStep(step, t) {
+    if (!AC || !musicGain) return;
+    var bar = Math.floor(step / MUSIC_STEPS_PER_BAR);
+    var chord = musicChordForBar(bar);
+    if (step % MUSIC_STEPS_PER_BAR === 0) {
+      // pad: one soft triangle osc per chord tone, bar-long, slow attack
+      var dur = musicStepDur() * MUSIC_STEPS_PER_BAR;
+      chord.pad.forEach(function (f) {
+        var o = AC.createOscillator();
+        var g = AC.createGain();
+        o.type = 'triangle';
+        o.frequency.value = f;
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.linearRampToValueAtTime(0.02, t + 0.5);
+        g.gain.setValueAtTime(0.02, t + dur - 0.8);
+        g.gain.linearRampToValueAtTime(0.0001, t + dur);
+        o.connect(g); g.connect(musicGain);
+        o.start(t); o.stop(t + dur + 0.05);
+      });
+    }
+    if (step % 2 === 0) {
+      // bass: root on each beat, short and soft, well under the SFX
+      var o2 = AC.createOscillator();
+      var g2 = AC.createGain();
+      o2.type = 'sine';
+      o2.frequency.value = chord.root;
+      g2.gain.setValueAtTime(0.05, t);
+      g2.gain.exponentialRampToValueAtTime(0.001, t + 0.26);
+      o2.connect(g2); g2.connect(musicGain);
+      o2.start(t); o2.stop(t + 0.3);
+    }
+  }
+  function musicTick() {
+    if (!AC || AC.state !== 'running' || !musicGain) return;
+    var ahead = AC.currentTime + 0.35;
+    while (musicNextT < ahead) {
+      scheduleMusicStep(musicStep, musicNextT);
+      musicStep = (musicStep + 1) % MUSIC_LOOP_STEPS;
+      musicNextT += musicStepDur();
+    }
+  }
+  function ensureMusic() {
+    if (musicOn || !AC || AC.state !== 'running' || !musicGain) return;
+    musicOn = true;
+    musicStep = 0;
+    musicNextT = AC.currentTime + 0.05;
+    musicTimer = setInterval(musicTick, 100);
+  }
+  // Dip the music briefly under the SCOREBREAK fanfare, then bring it back.
+  function duckMusic() {
+    if (!AC || !musicGain) return;
+    var t = AC.currentTime;
+    musicGain.gain.cancelScheduledValues(t);
+    musicGain.gain.setTargetAtTime(0.45, t, 0.1);
+    setTimeout(function () {
+      if (AC && musicGain) musicGain.gain.setTargetAtTime(1, AC.currentTime, 0.3);
+    }, 1600);
+  }
+
+  /* ------------------------------ mute ------------------------------------ */
+  var muteBtn = document.getElementById('btn-mute');
+  function renderMute() {
+    if (!muteBtn) return;
+    muteBtn.textContent = muted ? '🔇' : '🔊';
+    muteBtn.classList.toggle('muted', muted);
+    muteBtn.setAttribute('aria-label', muted ? 'Unmute audio (M)' : 'Mute audio (M)');
+  }
+  function toggleMute() {
+    muted = !muted;
+    try { localStorage.setItem(MUTE_KEY, muted ? '1' : '0'); } catch (e) {}
+    if (masterGain && AC) masterGain.gain.setTargetAtTime(muted ? 0 : 1, AC.currentTime, 0.03);
+    renderMute();
   }
 
   /* ------------------------------ leaderboard ----------------------------- */
@@ -3459,6 +3595,8 @@ if (isBrowser) (function () {
     updateChampionLine();
     renderScores(menuScores, loadScores());
   });
+  bindBtn('btn-mute', toggleMute);
+  renderMute(); // show the saved mute state on load
 
   // Flipper pads: big thumb buttons under the table, shown on touch
   // devices (see style.css). They flip only — the table tap starts play.
@@ -3479,8 +3617,9 @@ if (isBrowser) (function () {
   bindPad(document.getElementById('pad-right'), 'right');
 
   document.addEventListener('keydown', function (e) {
+    if (e.code === 'KeyM') { audio(); toggleMute(); e.preventDefault(); return; }
     if (e.code === 'ArrowLeft' || e.code === 'KeyA' || e.code === 'KeyZ') { inputs.left = true; e.preventDefault(); }
-    if (e.code === 'ArrowRight' || e.code === 'KeyD' || e.code === 'KeyM') { inputs.right = true; e.preventDefault(); }
+    if (e.code === 'ArrowRight' || e.code === 'KeyD') { inputs.right = true; e.preventDefault(); }
     if (e.code === 'Enter' || e.code === 'Space') {
       audio();
       if (sim.state === 'menu' || (sim.state === 'gameover' && sim.time - sim.gameOverAt > 0.8)) startRound();
@@ -3489,7 +3628,7 @@ if (isBrowser) (function () {
   });
   document.addEventListener('keyup', function (e) {
     if (e.code === 'ArrowLeft' || e.code === 'KeyA' || e.code === 'KeyZ') inputs.left = false;
-    if (e.code === 'ArrowRight' || e.code === 'KeyD' || e.code === 'KeyM') inputs.right = false;
+    if (e.code === 'ArrowRight' || e.code === 'KeyD') inputs.right = false;
   });
 
   function startRound(tag) {

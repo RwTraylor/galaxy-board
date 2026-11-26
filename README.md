@@ -10,8 +10,9 @@ JavaScript, **zero dependencies, no build step, no network calls at runtime**.
 The concept art IS the table: the v2 board image is the playfield
 background (pre-rendered once at load, blitted per frame), with the ship,
 bumper flashes, black-hole swirl, slime animation, chevrons, and flipper
-wings drawn live on top of it. Sound is WebAudio synth effects only —
-no music.
+wings drawn live on top of it. Sound is WebAudio synth effects plus a
+quiet background synth loop (pad + bass, 100 BPM) with a mute toggle
+(HUD speaker button or M key).
 
 Theme: **1990s arcade — aliens vs black holes vs spaceships.**
 The ball is a tiny spaceship. Bumpers are alien faces. Lanes are warp gates

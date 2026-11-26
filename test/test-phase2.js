@@ -218,5 +218,32 @@ function check(name, cond, extra) {
   })());
 })();
 
+/* ---- background music pattern (pure data) ------------------------------ */
+// The loop: 100 BPM, 4 one-bar chords, 8 eighth-note steps per bar.
+(function () {
+  check('music loop is 32 eighth-note steps at 100 BPM',
+    g.MUSIC_BPM === 100 && g.MUSIC_LOOP_STEPS === 32 && g.MUSIC_BARS === 4);
+  check('music has 4 bars that wrap seamlessly',
+    g.musicChordForBar(4) === g.musicChordForBar(0) &&
+    g.musicChordForBar(7) === g.musicChordForBar(3));
+  check('music chords each have 3 pad tones above 0 Hz',
+    [0, 1, 2, 3].every(function (b) {
+      var c = g.musicChordForBar(b);
+      return c.pad.length === 3 && c.pad.every(function (f) { return f > 0; });
+    }));
+  check('music pad tones sit in a soft register (150-450 Hz)',
+    [0, 1, 2, 3].every(function (b) {
+      return g.musicChordForBar(b).pad.every(function (f) { return f >= 150 && f <= 450; });
+    }));
+  check('music bass roots match the chords (Am F C G)',
+    g.musicBassForBar(0) === 110 && g.musicBassForBar(1) === 87.31 &&
+    g.musicBassForBar(2) === 130.81 && g.musicBassForBar(3) === 98);
+  check('music bass sits below the pad (root < lowest pad tone)',
+    [0, 1, 2, 3].every(function (b) {
+      var c = g.musicChordForBar(b);
+      return c.root < Math.min.apply(null, c.pad);
+    }));
+})();
+
 console.log('\n' + count + ' assertions, ' + (failures === 0 ? 'ALL PASSED' : failures + ' FAILED'));
 process.exit(failures === 0 ? 0 : 1);

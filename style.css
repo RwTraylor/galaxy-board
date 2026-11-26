@@ -90,6 +90,23 @@ body {
 .hud-value.combo { color: #ffe600; text-shadow: 0 0 10px #ffe600; }
 .hud-value.combo.hot { color: #ff2bd6; text-shadow: 0 0 12px #ff2bd6; animation: pulse 0.4s infinite alternate; }
 
+/* Mute button: small speaker in the HUD's top corner. Toggles all game
+   audio (music + SFX); state persists. */
+.hud-mute {
+  flex: 0 0 auto;
+  align-self: center;
+  background: transparent;
+  border: 2px solid #00f0ff;
+  border-radius: 6px;
+  color: #fff;
+  font-size: 18px;
+  line-height: 1;
+  padding: 4px 7px;
+  cursor: pointer;
+  box-shadow: 0 0 8px rgba(0, 240, 255, 0.4);
+}
+.hud-mute.muted { border-color: #ff2bd6; box-shadow: 0 0 8px rgba(255, 43, 214, 0.4); opacity: 0.75; }
+
 @keyframes pulse { from { transform: scale(1); } to { transform: scale(1.12); } }
 
 #stage {
