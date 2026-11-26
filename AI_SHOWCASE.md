@@ -1,4 +1,4 @@
-# AI workflow story — Galaxy Board
+# AI workflow story — SKYPIN
 
 *How WebStorm + an AI assistant built this game, and who decided what.
 Written for the Cloud9 x JetBrains "Best AI-Powered Workflow Story"
@@ -6,7 +6,7 @@ bonus prize.*
 
 ## The setup
 
-Galaxy Board was built in **JetBrains WebStorm**, in a project configured
+SKYPIN was built in **JetBrains WebStorm**, in a project configured
 for **Junie** (`.idea/` project files and `.junie/guidelines.md` +
 `.junie/notes.md` are committed in this repo). The work itself was done by
 an AI coding agent working inside that WebStorm project, in a tight loop
@@ -21,7 +21,7 @@ everything playable.
   concepts were proposed and rejected (Beatline, Reroute, Skyhook,
   Current — each killed with a reason, not a shrug).
 - The theme: aliens vs black holes vs spaceships, 1990s arcade style.
-- The name: SKYPIN became Galaxy Board, his rename.
+- The name: the game is SKYPIN. "Galaxy Board" is the board style (the 1990s arcade board aesthetic), never the title.
 - The systems: SCOREBREAK, the Slime Lake, tournament mode, the
   platforms requirement ("it makes a difference, so do that well").
 - The hard rules: **no music anywhere** (SFX only), the game name never

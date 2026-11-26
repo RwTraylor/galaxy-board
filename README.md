@@ -1,4 +1,4 @@
-# GALAXY BOARD — a living pinball table
+# SKYPIN — a living pinball table
 
 Cloud9 x JetBrains "Sky's the Limit" Hackathon 2026, Category 3 (event mini game).
 Phase 1: playable core. Web-native, single-page HTML5 Canvas + vanilla
@@ -6,7 +6,7 @@ JavaScript, **zero dependencies, no build step, no network calls at runtime**.
 
 **Play it:** https://rwtraylor.github.io/galaxy-board/
 **Repo:** https://github.com/RwTraylor/galaxy-board
-**Demo video:** [demo/galaxy-board-demo.mp4](demo/galaxy-board-demo.mp4) (78.7s, H.264 High, yuv420p, avc1, faststart)
+**Demo video:** [demo/galaxy-board-demo.mp4](demo/galaxy-board-demo.mp4) (81.9s, H.264 High, yuv420p, avc1, faststart)
 The concept art IS the table: the v2 board image is the playfield
 background (pre-rendered once at load, blitted per frame), with the ship,
 bumper flashes, black-hole swirl, slime animation, chevrons, and flipper

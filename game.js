@@ -1,5 +1,5 @@
 /* ============================================================================
-   GALAXY BOARD — a living pinball table
+   SKYPIN — a living pinball table
    Cloud9 x JetBrains "Sky's the Limit" Hackathon 2026, Category 3
    Phase 1: playable core. Single-file game, ZERO dependencies, no build step,
    no network calls at runtime. All art drawn in code on HTML5 Canvas.

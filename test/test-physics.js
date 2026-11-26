@@ -1,4 +1,4 @@
-/* Galaxy Board — headless physics smoke test.
+/* SKYPIN — headless physics smoke test.
    Runs the pure simulation in node (no DOM, no canvas, no audio).
    Usage: node test/test-physics.js — exits non-zero on any failure. */
 'use strict';

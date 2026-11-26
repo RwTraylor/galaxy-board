@@ -1,4 +1,4 @@
-/* Galaxy Board — Phase 2 headless tests.
+/* SKYPIN — Phase 2 headless tests.
    Pure-sim + helper coverage: SCOREBREAK, storm, mothership jackpot,
    parseChallenge, champion logic, QR matrix. No DOM, no canvas, no audio.
    Usage: node test/test-phase2.js — exits non-zero on any failure. */

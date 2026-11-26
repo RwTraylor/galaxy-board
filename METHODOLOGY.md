@@ -1,11 +1,11 @@
-# Galaxy Board — methodology
+# SKYPIN — methodology
 
 Cloud9 x JetBrains "Sky's the Limit" Hackathon 2026, Category 3 (event mini
 game). A living pinball table: the table itself is the opponent — bumpers
 migrate, ramps open and close, and a black hole wakes up at 0:40.
 
 **Play it:** https://rwtraylor.github.io/galaxy-board/
-**Demo video:** [demo/galaxy-board-demo.mp4](demo/galaxy-board-demo.mp4) (78.7s)
+**Demo video:** [demo/galaxy-board-demo.mp4](demo/galaxy-board-demo.mp4) (81.9s)
 **Submission deadline:** Jan 12, 2027, 1:00 PM CT
 
 ## Stack
@@ -96,7 +96,7 @@ grep -c http galaxy-board-play.html  # 0 — zero external URLs
   (jsqr) to exactly `https://rwtraylor.github.io/galaxy-board/?challenge=12500`.
 - Demo video captured in headless Chromium (real gameplay, staged
   moments via a debug hook) and verified with ffprobe: H.264, High
-  profile, yuv420p, avc1 tag, faststart, 78.7s, 480×900, 30fps.
+  profile, yuv420p, avc1 tag, faststart, 81.9s, 480×900, 30fps.
 - What is NOT verified by any of the above: fun and feel on a real
   device — that is Ricket's eyes and thumbs.
 
