@@ -100,6 +100,9 @@ at phone (390×844), tablet (820×1180) and desktop (1440×900) widths.
 | `test/test-physics.js` | Headless node smoke tests (see below) |
 | `test/test-phase2.js` | Phase 2 headless tests: SCOREBREAK, storm, jackpot, challenge, champion, QR (49 assertions) |
 | `test/test-phase3.js` | Phase 3 headless tests: bigger ball, multiball, black-hole event (27 assertions) |
+| `test/test-phase3-1.js` | Phase 3.1 headless tests: 2.5x comet ball, sparkles, music pattern (16 assertions) |
+| `test/audio-probe.js` | Real headless-browser audio capture: records the actual WebAudio mix via MediaRecorder |
+| `test/audio-analyze.js` | Decodes a probe recording and reports RMS + per-frequency energy per second |
 | `test/draw-smoke.js` | Headless Chromium draw smoke: attract mode, black-hole event + multiball, Mission Card render |
 | `README.md` | This file |
 
@@ -110,7 +113,10 @@ node --check game.js            # syntax
 node test/test-physics.js       # 40 headless assertions
 node test/test-phase2.js        # 49 headless assertions (Phase 2)
 node test/test-phase3.js        # 27 headless assertions (Phase 3)
+node test/test-phase3-1.js      # 16 headless assertions (Phase 3.1: comet ball + music pattern)
 node test/draw-smoke.js         # headless Chromium: attract mode, black-hole event + multiball, Mission Card render
+node test/audio-probe.js --seconds 12 --out /tmp/audio-probe.webm   # real-audio capture of the mix
+node test/audio-analyze.js /tmp/audio-probe.webm                     # RMS + per-frequency energy per second
 python3 build-single.py         # regenerate galaxy-board-play.html
 grep -c http galaxy-board-play.html   # 0 — zero external URLs
 ```
@@ -138,7 +144,16 @@ nor serves, the last drain serves the next ball, timer expiry ends the
 round; bumpers pay double and the hot lane pays triple during the event
 window. The draw smoke drives the real build in headless Chromium:
 attract mode, the black-hole event with multiball, and the Mission Card
-with its MULTIBALL line — no page exceptions.
+with its MULTIBALL line — no page exceptions. The audio probe records
+the real WebAudio mix in headless Chromium and the analyzer proves the
+music is present in it.
+Phase 3.1: the 27.5px ball fits the drain gap (62px) and never wedges
+in the outlane mouths; multiball serve spots are clear of each other
+and of the primary serve; a fast ball sheds twinkling star sparkles
+and the particle pool stays capped at 200; the music loop is 32
+eighth-note steps at 100 BPM, the arp plays every step on a chord tone
+one octave up (349–784 Hz), the bass pulses root then root an octave
+up every 8th step.
 
 What the tests cover: 10,000-step chaotic play (ball stays in bounds, no
 NaN, score finite); directed bumper / lane / slingshot / flipper collision
@@ -224,9 +239,40 @@ Real players tested it — "it's a hit" — and asked for three things:
   works and can trigger the event; a direct hit outside the storm can
   too. New SFX: hole-open sweep, payout chime, multiball blips.
 
+## Phase 3.1 — BUILT 2026-11-26 (verified, see above)
+
+Ricket played the Phase 3 build and asked for three things:
+
+- **The comet ball (2.5x bigger):** he meant two-to-three *times* bigger,
+  not two-thirds — radius 11 → 27.5 (55px across), ship sprite 76 →
+  190px, flame and glow scaled with it. The table re-tuned around it:
+  flipper pivots moved outward so the drain gap (62px) is wider than
+  the ball; the outlane mouths are now narrower than the ball on purpose
+  (it bridges them and rolls on to the flipper instead of draining —
+  fewer cheap drains, never a wedge); multiball serve spots spread
+  84px apart. The 240 Hz step still guarantees no tunneling
+  (5.4px per tick < 27.5px radius). The ball wears a bright highlight
+  ring with a specular arc and sheds a sparkling comet tail — twinkling
+  4-point star particles, capped with the rest of the particle pool
+  (200) so it holds 60fps on a phone.
+- **Music fix:** the background track was not playing on his phone. The
+  scheduler always ran — the bug was level, not scheduling: pad 0.02
+  and bass 0.05 gave a mix of about −32 dBFS with the bass below
+  130 Hz, a whisper on a phone speaker. Proved with a real
+  headless-browser audio capture (`test/audio-probe.js` +
+  `test/audio-analyze.js`), then fixed: pad 0.06, bass 0.10 as a
+  driving 8th-note pulse, plus a new 8th-note arp layer (chord tones
+  one octave up, 349–784 Hz — the band a phone speaker actually
+  plays). Post-fix capture: mix −24 to −29 dBFS, pad energy 3x,
+  50 arp oscillators scheduled in 12s. A scheduler catch-up guard
+  resyncs the loop after the tab is backgrounded instead of firing a
+  burst of past-due notes. Mute (M key + HUD speaker button, one mute
+  for all audio, persisted) still works. Round timer, multiball rules,
+  and the black-hole event are unchanged.
+
 ## Remaining (not Phase 2)
 
-- **Tuning:** flipper feel, lake forgiveness, outlane width — from real play.
+- **Tuning:** flipper feel, lake forgiveness — from real play.
 - **Devpost submission** (deadline Jan 12, 2027, 1:00 PM CT). Demo video,
   repo, and write-up are done (see above). Ricket's touches only: final
   review, submit tap.

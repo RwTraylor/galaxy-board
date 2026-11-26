@@ -119,7 +119,7 @@ function finite(n) { return typeof n === 'number' && isFinite(n); }
   check('round starts with 3 ships', sim.ballsLeft === 3);
   var drains = 0;
   for (var round = 0; round < 3; round++) {
-    sim.ball.y = g.H + 20; // force a drain
+    sim.ball.y = g.H + g.BALL_R + 20; // force a drain (past the drain line for this ball size)
     g.stepSim(sim, {}, g.STEP);
     drains++;
     if (round < 2) {
@@ -167,8 +167,11 @@ function finite(n) { return typeof n === 'number' && isFinite(n); }
   }
   check('lake catches a falling ship', caught, 'caught=' + caught);
   var scoreBefore = sim.score;
-  // let it sink (~0.5s) and launch
-  for (i = 0; i < Math.ceil(0.7 / g.STEP); i++) g.stepSim(sim, {}, g.STEP);
+  // let it sink (~0.5s) and launch — stop the instant the launch fires,
+  // before the launched ship can travel and score anything else (with the
+  // 2.5x ball it can clip a slingshot on the way up, which is legitimate
+  // play, not a lake-payout error)
+  for (i = 0; i < Math.ceil(1 / g.STEP) && sim.ball.caught; i++) g.stepSim(sim, {}, g.STEP);
   check('lake launches the ship back up', sim.ball.caught === false && sim.ball.vy < 0,
     'caught=' + sim.ball.caught + ' vy=' + sim.ball.vy.toFixed(0));
   check('lake pays +250 on launch', sim.score === scoreBefore + 250,

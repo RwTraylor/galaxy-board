@@ -2277,13 +2277,14 @@ var qrcode = function() {
 var W = 480;                 // logical playfield width
 var H = 800;                 // logical playfield height
 var GRAVITY = 1500;          // px / s^2
-var BALL_R = 11;
+var BALL_R = 27.5;
 var MAX_SPEED = 1300;        // px / s (keeps the fixed timestep honest)
-// 240 Hz fixed step: at MAX_SPEED the ball moves 5.4px per tick, less than
-// its own radius (11px since Phase 3 — bigger ball, still tunnel-proof).
-// That is what guarantees it can never tunnel through
-// a wall — a 120 Hz step let a 1300 px/s ball jump the line and get pushed
-// out the wrong side (found by the node smoke test, 2026-11-26).
+// 240 Hz fixed step: at MAX_SPEED the ball moves 5.4px per tick, far less
+// than its own radius (27.5px since Phase 3.1 — two-to-three times bigger,
+// the middle of Ricket's 2–3x range). That is what guarantees it can never
+// tunnel through a wall — a 120 Hz step let a 1300 px/s ball jump the line
+// and get pushed out the wrong side (found by the node smoke test,
+// 2026-11-26).
 var STEP = 1 / 240;          // fixed physics timestep
 var ROUND_TIME = 60;         // seconds per round
 var BALLS_PER_ROUND = 3;
@@ -2396,13 +2397,18 @@ function buildWalls() {
     { x1: 456, y1: 150, x2: 456, y2: 800, rest: 0.45 },
     // left funnel, segment 1 (delivers balls toward the outlane gap)
     { x1: 24, y1: 550, x2: 76, y2: 592, rest: 0.45 },
-    // left funnel, segment 2 (outlane gap sits between the two segments;
-    // widened in Phase 3 so the bigger 11px ball still threads it)
-    { x1: 97, y1: 608, x2: 150, y2: 650, rest: 0.45 },
+    // left funnel, segment 2 (the outlane gap sits between the two
+    // segments; Phase 3.1: the gap is deliberately left at ~26px, far
+    // narrower than the 55px ball — the ball can never thread it, so it
+    // bridges the mouth and rolls on to the flipper instead of draining.
+    // That is a feature, not a bug: fewer cheap drains, longer rounds.
+    // Segment 2 ends at the left flipper pivot (143,650).)
+    { x1: 97, y1: 608, x2: 143, y2: 650, rest: 0.45 },
     // right funnel, segment 1
     { x1: 456, y1: 550, x2: 404, y2: 592, rest: 0.45 },
-    // right funnel, segment 2 (widened in Phase 3, same as the left)
-    { x1: 383, y1: 608, x2: 330, y2: 650, rest: 0.45 }
+    // right funnel, segment 2 (same as the left; ends at the right
+    // flipper pivot (337,650))
+    { x1: 383, y1: 608, x2: 337, y2: 650, rest: 0.45 }
   ];
 }
 
@@ -2460,11 +2466,14 @@ function buildRamps() {
 
 /* Flippers: energy deflector wings. Angle measured from +x axis, y down.
    Left rest = +32 deg (tip down toward the drain gap), active = -28 deg.
-   Right is mirrored. */
+   Right is mirrored. Phase 3.1: pivots moved 7px outward (143/337) so the
+   drain gap between the tips at rest is ~62px — just wider than the 55px
+   ball, so the 2.5x ball can still drain. Any narrower and the ball could
+   never leave the table. */
 function buildFlippers() {
   return [
-    { side: 'left', px: 150, py: 650, len: 78, angle: 0.56, prevAngle: 0.56, rest: 0.56, active: -0.49, angVel: 0, pressed: false },
-    { side: 'right', px: 330, py: 650, len: 78, angle: Math.PI - 0.56, prevAngle: Math.PI - 0.56, rest: Math.PI - 0.56, active: Math.PI + 0.49, angVel: 0, pressed: false }
+    { side: 'left', px: 143, py: 650, len: 78, angle: 0.56, prevAngle: 0.56, rest: 0.56, active: -0.49, angVel: 0, pressed: false },
+    { side: 'right', px: 337, py: 650, len: 78, angle: Math.PI - 0.56, prevAngle: Math.PI - 0.56, rest: Math.PI - 0.56, active: Math.PI + 0.49, angVel: 0, pressed: false }
   ];
 }
 
@@ -2475,6 +2484,7 @@ function createSim() {
   return {
     state: 'menu',            // 'menu' (attract) | 'playing' | 'gameover'
     time: 0,                  // total sim time (s)
+    tickN: 0,                 // physics tick counter (drives the comet tail)
     roundTime: ROUND_TIME,    // countdown during play
     ballsLeft: BALLS_PER_ROUND,
     score: 0,
@@ -2571,7 +2581,24 @@ function spawnParticles(sim, x, y, n, color, speed) {
       color: color, size: 2 + Math.random() * 3
     });
   }
-  if (sim.particles.length > 120) sim.particles.splice(0, sim.particles.length - 120);
+  if (sim.particles.length > 200) sim.particles.splice(0, sim.particles.length - 200);
+}
+/* Comet tail: one twinkling star sparkle shed by a fast-moving ship.
+   Star particles drift slightly against the ship's motion and fade fast —
+   the tail reads as a comet, not a smear. Capped with the rest of the
+   particle pool (200) so it holds 60fps on a phone. */
+function spawnSparkle(sim, ball) {
+  var colors = ['#ffffff', '#00f0ff', '#ffe600'];
+  sim.particles.push({
+    x: ball.x + rand(-BALL_R, BALL_R) * 0.6,
+    y: ball.y + rand(-BALL_R, BALL_R) * 0.6,
+    vx: -ball.vx * 0.05 + rand(-30, 30),
+    vy: -ball.vy * 0.05 + rand(-30, 30),
+    life: 0.3 + Math.random() * 0.2, max: 0.5,
+    color: colors[Math.floor(Math.random() * colors.length)],
+    size: 2 + Math.random() * 2.5, star: true
+  });
+  if (sim.particles.length > 200) sim.particles.splice(0, sim.particles.length - 200);
 }
 function addPopup(sim, x, y, text, color, size) {
   sim.popups.push({ x: x, y: y, text: text, life: 1.2, color: color, size: size || 18 });
@@ -2760,11 +2787,13 @@ function stepSwallow(sim, ball, dt) {
   sim.events.push({ type: 'holePayout', x: BLACK_HOLE.x, y: BLACK_HOLE.y });
 }
 
-/* Multiball: top the table up to 3 live ships, served from the top. */
+/* Multiball: top the table up to 3 live ships, served from the top.
+   Phase 3.1: spots spread to [198, 282] — 84px apart, clear of each other
+   and of the primary serve at x=240 for the 55px ball. */
 function launchMultiball(sim) {
   var live = liveBallCount(sim);
   if (live >= 3) return false;
-  var spots = [225, 255];
+  var spots = [198, 282];
   var added = 0;
   while (live + added < 3 && added < spots.length) {
     sim.extraBalls.push(newBall(spots[added], 64, rand(-60, 60), 0));
@@ -2972,6 +3001,7 @@ function stepFlipper(fl, dt) {
    ========================================================================== */
 function stepSim(sim, inputs, dt) {
   sim.time += dt;
+  sim.tickN++;
   sim.events.length = 0;
 
   /* ---- flippers (attract-mode autopilot overrides the inputs) ---- */
@@ -3243,6 +3273,11 @@ function stepSim(sim, inputs, dt) {
     ball.trail.push({ x: ball.x, y: ball.y });
     if (ball.trail.length > 16) ball.trail.shift();
 
+    // comet tail: a fast ship sheds one twinkling star sparkle every
+    // third tick — the tail reads as a comet, not a smear.
+    var spdNow = Math.sqrt(ball.vx * ball.vx + ball.vy * ball.vy);
+    if (ball.live && spdNow > 250 && sim.tickN % 3 === 0) spawnSparkle(sim, ball);
+
     // slime lake: catches ships falling through the lower middle
     checkLake(sim, ball);
 
@@ -3275,11 +3310,16 @@ function stepSim(sim, inputs, dt) {
 /* ------------------------------ background music (pure data) ------------ */
 // The background loop: 100 BPM, four one-bar chords (Am – F – C – G),
 // one chord per bar, 8 eighth-note steps per bar = 32 steps per loop
-// (9.6 s, seamless). The pad plays the chord tones; the bass plays the
-// root on each beat. Frequencies in Hz. Pure data — no DOM, no audio —
-// so the node tests can check the pattern. The browser layer schedules
-// it with WebAudio. Music is background only: it never affects scoring,
-// input, or any mechanic.
+// (9.6 s, seamless). Three layers, all synthesized in WebAudio:
+//   pad — the chord tones, soft triangle, one bar long (the bed)
+//   bass — a driving 8th-note pulse: root on the beat, root an octave up
+//          off-beat (the pace — Phase 3.1, was a soft quarter-note pulse)
+//   arp — an energetic 8th-note line cycling the chord tones one octave
+//         up, square wave (the sparkle a phone speaker can actually
+//         reproduce — Phase 3.1, new)
+// Frequencies in Hz. Pure data — no DOM, no audio — so the node tests can
+// check the pattern. The browser layer schedules it with WebAudio. Music
+// is background only: it never affects scoring, input, or any mechanic.
 var MUSIC_BPM = 100;
 var MUSIC_STEPS_PER_BAR = 8;
 var MUSIC_BARS = 4;
@@ -3294,6 +3334,20 @@ function musicChordForBar(bar) {
   return MUSIC_CHORDS[((bar % MUSIC_BARS) + MUSIC_BARS) % MUSIC_BARS];
 }
 function musicBassForBar(bar) { return musicChordForBar(bar).root; }
+/* Arp note for one 8th-note step: the bar's chord tones, one octave up,
+   cycling. Every step plays — the arp never rests. */
+function musicArpForStep(step) {
+  var bar = Math.floor(step / MUSIC_STEPS_PER_BAR);
+  var chord = musicChordForBar(bar);
+  return chord.pad[step % chord.pad.length] * 2;
+}
+/* Bass note for one 8th-note step: root on the beat (even steps), root an
+   octave up off-beat (odd steps) — the driving pulse. */
+function musicBassForStep(step) {
+  var bar = Math.floor(step / MUSIC_STEPS_PER_BAR);
+  var root = musicChordForBar(bar).root;
+  return (step % 2 === 0) ? root : root * 2;
+}
 
 /* Node export — the browser never needs this. */
 if (typeof module !== 'undefined' && module.exports) {
@@ -3309,7 +3363,8 @@ if (typeof module !== 'undefined' && module.exports) {
     drainBall: drainBall, liveBallCount: liveBallCount, allBalls: allBalls,
     MUSIC_BPM: MUSIC_BPM, MUSIC_BARS: MUSIC_BARS,
     MUSIC_LOOP_STEPS: MUSIC_LOOP_STEPS,
-    musicChordForBar: musicChordForBar, musicBassForBar: musicBassForBar
+    musicChordForBar: musicChordForBar, musicBassForBar: musicBassForBar,
+    musicArpForStep: musicArpForStep, musicBassForStep: musicBassForStep
   };
 }
 
@@ -3497,12 +3552,20 @@ if (isBrowser) (function () {
   }
 
   /* ------------------------------ background music ------------------------ */
-  // A quiet synth loop (soft pad + gentle bass pulse, 100 BPM, 1990s
-  // arcade vibe), synthesized in WebAudio — no audio files, no downloads.
-  // Background only: it never affects scoring, input, or any mechanic.
-  // Starts only on the first user gesture (autoplay rules), keeps playing
-  // across menu, rounds, and Mission Card, and dips briefly under the
-  // SCOREBREAK fanfare. Lookahead scheduler: 100 ms ticks, 0.35 s ahead.
+  // A driving synth loop (pad + 8th-note bass pulse + 8th-note arp,
+  // 100 BPM, 1990s arcade vibe), synthesized in WebAudio — no audio
+  // files, no downloads. Background only: it never affects scoring,
+  // input, or any mechanic. Starts only on the first user gesture
+  // (autoplay rules), keeps playing across menu, rounds, and Mission
+  // Card, and dips briefly under the SCOREBREAK fanfare. Lookahead
+  // scheduler: 100 ms ticks, 0.35 s ahead.
+  // Phase 3.1 diagnosis (proved with a real headless-browser recording):
+  // the scheduler always ran — the mix was just too quiet to hear on a
+  // phone speaker (pad 0.02, bass 0.05, mix RMS about -32 dBFS, bass
+  // below 130 Hz where phone speakers reproduce almost nothing). The
+  // fix: pad 0.06, bass 0.10 as a driving 8th-note pulse, and a new arp
+  // layer at 0.045 in the 440–784 Hz band a phone speaker can actually
+  // play. Music stays under the SFX peaks, but it is clearly present now.
   var musicOn = false;   // scheduler running
   var musicTimer = null;
   var musicStep = 0;     // 0..31 eighth-note steps in the loop
@@ -3521,27 +3584,41 @@ if (isBrowser) (function () {
         o.type = 'triangle';
         o.frequency.value = f;
         g.gain.setValueAtTime(0.0001, t);
-        g.gain.linearRampToValueAtTime(0.02, t + 0.5);
-        g.gain.setValueAtTime(0.02, t + dur - 0.8);
+        g.gain.linearRampToValueAtTime(0.06, t + 0.5);
+        g.gain.setValueAtTime(0.06, t + dur - 0.8);
         g.gain.linearRampToValueAtTime(0.0001, t + dur);
         o.connect(g); g.connect(musicGain);
         o.start(t); o.stop(t + dur + 0.05);
       });
     }
-    if (step % 2 === 0) {
-      // bass: root on each beat, short and soft, well under the SFX
-      var o2 = AC.createOscillator();
-      var g2 = AC.createGain();
-      o2.type = 'sine';
-      o2.frequency.value = chord.root;
-      g2.gain.setValueAtTime(0.05, t);
-      g2.gain.exponentialRampToValueAtTime(0.001, t + 0.26);
-      o2.connect(g2); g2.connect(musicGain);
-      o2.start(t); o2.stop(t + 0.3);
-    }
+    // bass: driving 8th-note pulse — root on the beat, root an octave up
+    // off-beat. The pulse is what carries the pace.
+    var o2 = AC.createOscillator();
+    var g2 = AC.createGain();
+    o2.type = 'sine';
+    o2.frequency.value = musicBassForStep(step);
+    var bassVol = (step % 2 === 0) ? 0.10 : 0.07;
+    g2.gain.setValueAtTime(bassVol, t);
+    g2.gain.exponentialRampToValueAtTime(0.001, t + 0.22);
+    o2.connect(g2); g2.connect(musicGain);
+    o2.start(t); o2.stop(t + 0.26);
+    // arp: energetic 8th-note line, chord tones one octave up, square
+    // wave — the layer a phone speaker reproduces best.
+    var o3 = AC.createOscillator();
+    var g3 = AC.createGain();
+    o3.type = 'square';
+    o3.frequency.value = musicArpForStep(step);
+    g3.gain.setValueAtTime(0.045, t);
+    g3.gain.exponentialRampToValueAtTime(0.001, t + 0.18);
+    o3.connect(g3); g3.connect(musicGain);
+    o3.start(t); o3.stop(t + 0.22);
   }
   function musicTick() {
     if (!AC || AC.state !== 'running' || !musicGain) return;
+    // catch-up guard: if the tab was backgrounded (phone lock, app
+    // switch) the interval throttles and musicNextT falls far behind —
+    // resync instead of firing a burst of past-due notes at once.
+    if (musicNextT < AC.currentTime - 0.5) musicNextT = AC.currentTime + 0.05;
     var ahead = AC.currentTime + 0.35;
     while (musicNextT < ahead) {
       scheduleMusicStep(musicStep, musicNextT);
@@ -4012,32 +4089,33 @@ if (isBrowser) (function () {
   // Ship sprite: a detailed little ship (silver hull, cyan wing accents,
   // cockpit, magenta nose), pointing +x. Pre-rendered once, rotated live.
   // The gold variant is the Champion Mode ship (gold hull, amber accents).
+  // Phase 3.1: canvas 140px (2.5x) so the bigger ship stays crisp.
   function buildShipSprite(gold) {
     var c = document.createElement('canvas');
-    c.width = 56; c.height = 56;
+    c.width = 140; c.height = 140;
     var g = c.getContext('2d');
-    g.translate(28, 28);
+    g.translate(70, 70);
     var hull = gold ? '#ffe600' : '#dfe6f2';
     var wing = gold ? '#ff9500' : '#00f0ff';
     var dark = gold ? '#7a4a00' : '#0a2a6b';
     var light = gold ? '#fff3b0' : '#bfefff';
     g.fillStyle = hull;
     g.beginPath();
-    g.moveTo(13, 0); g.lineTo(-9, -8); g.lineTo(-5, -3); g.lineTo(-11, -3);
-    g.lineTo(-11, 3); g.lineTo(-5, 3); g.lineTo(-9, 8);
+    g.moveTo(32.5, 0); g.lineTo(-22.5, -20); g.lineTo(-12.5, -7.5); g.lineTo(-27.5, -7.5);
+    g.lineTo(-27.5, 7.5); g.lineTo(-12.5, 7.5); g.lineTo(-22.5, 20);
     g.closePath(); g.fill();
     g.fillStyle = wing;
-    g.beginPath(); g.moveTo(-9, -8); g.lineTo(-13, -11); g.lineTo(-11, -3); g.closePath(); g.fill();
-    g.beginPath(); g.moveTo(-9, 8); g.lineTo(-13, 11); g.lineTo(-11, 3); g.closePath(); g.fill();
+    g.beginPath(); g.moveTo(-22.5, -20); g.lineTo(-32.5, -27.5); g.lineTo(-27.5, -7.5); g.closePath(); g.fill();
+    g.beginPath(); g.moveTo(-22.5, 20); g.lineTo(-32.5, 27.5); g.lineTo(-27.5, 7.5); g.closePath(); g.fill();
     g.fillStyle = dark;
-    g.beginPath(); g.arc(4, 0, 4, 0, Math.PI * 2); g.fill();
+    g.beginPath(); g.arc(10, 0, 10, 0, Math.PI * 2); g.fill();
     g.fillStyle = light;
-    g.beginPath(); g.arc(5, -1, 2, 0, Math.PI * 2); g.fill();
+    g.beginPath(); g.arc(12.5, -2.5, 5, 0, Math.PI * 2); g.fill();
     g.strokeStyle = gold ? 'rgba(122,74,0,0.5)' : 'rgba(10,42,107,0.5)';
-    g.lineWidth = 1;
-    g.beginPath(); g.moveTo(2, -5); g.lineTo(2, 5); g.stroke();
+    g.lineWidth = 2.5;
+    g.beginPath(); g.moveTo(5, -12.5); g.lineTo(5, 12.5); g.stroke();
     g.fillStyle = '#ff2bd6';
-    g.beginPath(); g.moveTo(13, 0); g.lineTo(9, -2); g.lineTo(9, 2); g.closePath(); g.fill();
+    g.beginPath(); g.moveTo(32.5, 0); g.lineTo(22.5, -5); g.lineTo(22.5, 5); g.closePath(); g.fill();
     return c;
   }
   var shipSprite = buildShipSprite(false);
@@ -4514,8 +4592,8 @@ if (isBrowser) (function () {
       neonLine(fl.px, fl.py, tx, ty, col, 2);
     });
 
-    // the balls: bigger pre-rendered ship sprites (76px), flames, trails.
-    // A swallowed ball shrinks as it spirals into the hole.
+    // the balls: 2.5x ship sprites (190px), flames, comet trails,
+    // highlight rings. A swallowed ball shrinks as it spirals into the hole.
     allBalls(sim).forEach(function (ball) {
       if (!ball.live) return;
       var tr = ball.trail;
@@ -4523,42 +4601,68 @@ if (isBrowser) (function () {
         var a = (i / tr.length) * 0.5;
         ctx.globalAlpha = a;
         ctx.fillStyle = '#00f0ff';
-        ctx.beginPath(); ctx.arc(tr[i].x, tr[i].y, 4 + (i / tr.length) * 4, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(tr[i].x, tr[i].y, 10 + (i / tr.length) * 10, 0, Math.PI * 2); ctx.fill();
       }
       ctx.globalAlpha = 1;
-      blitGlow(ball.x, ball.y, 11, '#00f0ff', 0.25);
+      blitGlow(ball.x, ball.y, BALL_R, '#00f0ff', 0.25);
       var ang = Math.atan2(ball.vy, ball.vx);
       var spd = Math.sqrt(ball.vx * ball.vx + ball.vy * ball.vy);
-      var fl = spd > 60 ? 6 + Math.random() * 6 : 0;
+      var fl = spd > 60 ? 15 + Math.random() * 15 : 0;
       if (fl > 0) {
-        var fbx = ball.x - Math.cos(ang) * 12, fby = ball.y - Math.sin(ang) * 12;
+        var fbx = ball.x - Math.cos(ang) * 30, fby = ball.y - Math.sin(ang) * 30;
         ctx.fillStyle = '#ff9500';
         ctx.beginPath();
-        ctx.moveTo(fbx + Math.cos(ang + 2.5) * 5, fby + Math.sin(ang + 2.5) * 5);
+        ctx.moveTo(fbx + Math.cos(ang + 2.5) * 12.5, fby + Math.sin(ang + 2.5) * 12.5);
         ctx.lineTo(fbx - Math.cos(ang) * fl, fby - Math.sin(ang) * fl);
-        ctx.lineTo(fbx + Math.cos(ang - 2.5) * 5, fby + Math.sin(ang - 2.5) * 5);
+        ctx.lineTo(fbx + Math.cos(ang - 2.5) * 12.5, fby + Math.sin(ang - 2.5) * 12.5);
         ctx.closePath(); ctx.fill();
         ctx.fillStyle = '#ffe600';
         ctx.beginPath();
-        ctx.moveTo(fbx + Math.cos(ang + 2.5) * 3, fby + Math.sin(ang + 2.5) * 3);
+        ctx.moveTo(fbx + Math.cos(ang + 2.5) * 7.5, fby + Math.sin(ang + 2.5) * 7.5);
         ctx.lineTo(fbx - Math.cos(ang) * fl * 0.6, fby - Math.sin(ang) * fl * 0.6);
-        ctx.lineTo(fbx + Math.cos(ang - 2.5) * 3, fby + Math.sin(ang - 2.5) * 3);
+        ctx.lineTo(fbx + Math.cos(ang - 2.5) * 7.5, fby + Math.sin(ang - 2.5) * 7.5);
         ctx.closePath(); ctx.fill();
       }
       ctx.save();
       ctx.translate(ball.x, ball.y);
       ctx.rotate(ang);
       var shipScale = ball.swallowed > 0 ? (0.4 + 0.6 * (ball.swallowed / 0.9)) : 1;
-      var shipSize = 76 * shipScale;
+      var shipSize = 190 * shipScale;
       ctx.drawImage(sim.championMode ? goldShipSprite : shipSprite, -shipSize / 2, -shipSize / 2, shipSize, shipSize);
       ctx.restore();
+      // highlight ring around the ball + a specular arc, top-left — the
+      // ball reads as a glossy comet head, not a flat disc.
+      ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath(); ctx.arc(ball.x, ball.y, BALL_R + 3, 0, Math.PI * 2); ctx.stroke();
+      ctx.strokeStyle = 'rgba(0,240,255,0.35)';
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(ball.x, ball.y, BALL_R + 7, 0, Math.PI * 2); ctx.stroke();
+      ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+      ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.arc(ball.x, ball.y, BALL_R + 3, -2.4, -1.2); ctx.stroke();
     });
 
-    // splash particles
+    // splash particles + comet-tail stars (twinkling 4-point stars)
     sim.particles.forEach(function (p) {
-      ctx.globalAlpha = clamp(p.life / p.max, 0, 1);
-      ctx.fillStyle = p.color;
-      ctx.beginPath(); ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2); ctx.fill();
+      var pa = clamp(p.life / p.max, 0, 1);
+      if (p.star) {
+        // twinkle: alpha pulses as the star fades
+        ctx.globalAlpha = pa * (0.55 + 0.45 * Math.sin(p.life * 45));
+        ctx.strokeStyle = p.color;
+        ctx.lineWidth = 1.5;
+        var s = p.size * 2;
+        ctx.beginPath();
+        ctx.moveTo(p.x - s, p.y); ctx.lineTo(p.x + s, p.y);
+        ctx.moveTo(p.x, p.y - s); ctx.lineTo(p.x, p.y + s);
+        ctx.stroke();
+        ctx.fillStyle = p.color;
+        ctx.beginPath(); ctx.arc(p.x, p.y, p.size * 0.5, 0, Math.PI * 2); ctx.fill();
+      } else {
+        ctx.globalAlpha = pa;
+        ctx.fillStyle = p.color;
+        ctx.beginPath(); ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2); ctx.fill();
+      }
     });
     ctx.globalAlpha = 1;
     // floating score popups (SPLAT!, SLIME TIME!, warp bonus)
