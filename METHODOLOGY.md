@@ -88,6 +88,9 @@ node --check game.js                 # syntax OK
 node test/test-physics.js            # 40 assertions, ALL PASSED
 node test/test-phase2.js             # 49 assertions, ALL PASSED
 node test/test-phase3.js             # 27 assertions, ALL PASSED (Phase 3: bigger ball, multiball, black-hole event)
+node test/test-phase3-1.js           # 16 assertions, ALL PASSED (Phase 3.1: 2.5x comet ball + music fix and drive)
+node test/test-stall.js              # 9 assertions, ALL PASSED (stall fix: five hunt-found spots, anti-stall kick, safety-net nudge)
+node test/stall-hunt.js              # stall-hunt soak, 0 stalls after the fix (was 84 before it)
 node test/draw-smoke.js              # headless Chromium: attract mode, black-hole event + multiball, Mission Card render
 python3 build-single.py              # regenerate galaxy-board-play.html
 grep -c http galaxy-board-play.html  # 0 — zero external URLs

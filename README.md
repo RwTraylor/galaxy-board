@@ -101,6 +101,8 @@ at phone (390×844), tablet (820×1180) and desktop (1440×900) widths.
 | `test/test-phase2.js` | Phase 2 headless tests: SCOREBREAK, storm, jackpot, challenge, champion, QR (49 assertions) |
 | `test/test-phase3.js` | Phase 3 headless tests: bigger ball, multiball, black-hole event (27 assertions) |
 | `test/test-phase3-1.js` | Phase 3.1 headless tests: 2.5x comet ball, sparkles, music pattern (16 assertions) |
+| `test/test-stall.js` | Stall tests: the five hunt-found spots, the anti-stall kick, the safety-net nudge (9 assertions) |
+| `test/stall-hunt.js` | Stall-hunt soak: grid + targeted probes + multiball chaos; prints every stall found (diagnostic) |
 | `test/audio-probe.js` | Real headless-browser audio capture: records the actual WebAudio mix via MediaRecorder |
 | `test/audio-analyze.js` | Decodes a probe recording and reports RMS + per-frequency energy per second |
 | `test/draw-smoke.js` | Headless Chromium draw smoke: attract mode, black-hole event + multiball, Mission Card render |
@@ -114,6 +116,8 @@ node test/test-physics.js       # 40 headless assertions
 node test/test-phase2.js        # 49 headless assertions (Phase 2)
 node test/test-phase3.js        # 27 headless assertions (Phase 3)
 node test/test-phase3-1.js      # 16 headless assertions (Phase 3.1: comet ball + music pattern)
+node test/test-stall.js         # 9 headless assertions (stall fix: five spots, kick, nudge)
+node test/stall-hunt.js         # stall-hunt soak (diagnostic: prints any stall found)
 node test/draw-smoke.js         # headless Chromium: attract mode, black-hole event + multiball, Mission Card render
 node test/audio-probe.js --seconds 12 --out /tmp/audio-probe.webm   # real-audio capture of the mix
 node test/audio-analyze.js /tmp/audio-probe.webm                     # RMS + per-frequency energy per second
@@ -154,6 +158,11 @@ and the particle pool stays capped at 200; the music loop is 32
 eighth-note steps at 100 BPM, the arp plays every step on a chord tone
 one octave up (349–784 Hz), the bass pulses root then root an octave
 up every 8th step.
+Stall fix: the five hunt-found spots (right/left wall + closed ramp,
+planet top, both ramp tops) never hold the ball; a slow ball touching
+a closed ramp leaves at 320 px/s; the safety net fires on a ball held
+still for ~1s and never fires on a ball cradled on a flipper; the
+stall-hunt soak re-run finds 0 stalls.
 
 What the tests cover: 10,000-step chaotic play (ball stays in bounds, no
 NaN, score finite); directed bumper / lane / slingshot / flipper collision
@@ -269,6 +278,30 @@ Ricket played the Phase 3 build and asked for three things:
   burst of past-due notes. Mute (M key + HUD speaker button, one mute
   for all audio, persisted) still works. Round timer, multiball rules,
   and the black-hole event are unchanged.
+
+## Stall fix — BUILT 2026-11-26 (verified, see above)
+
+Ricket played the Phase 3.1 build and reported: "The ball is getting
+stuck." A headless stall hunt (`test/stall-hunt.js` — 4,200 grid trials
+plus targeted probes plus multiball chaos) found the 2.5x ball parking
+in exactly five spots, every one a circular blocker with no
+minimum-speed kick (bumpers and slingshots have the kick and never
+stalled): the right wall + closed mothership ramp (70 stalls), the left
+wall + closed warp ramp (10), balanced on top of the planet (2), and
+balanced on top of each closed ramp (1 each). The funnel V, outlane
+gap, bumper pockets, and flipper V were all probed and do not stall.
+Fix: closed ramps and the planet now carry the same anti-stall kick
+bumpers have — minimum 320 px/s outward on contact, with the kick
+mirrored off a side wall the ball is wedged against so it carries the
+ball back into play instead of ricocheting, plus a small center-ward
+push so a ball can never balance on a circle's apex. Backup: a stall
+safety net — a ball nearly still for ~1s outside a legal rest state
+gets a downward, center-ward nudge; it never fires on a ball cradled
+on a flipper. Re-running the hunt after the fix: **0 stalls**.
+New tests: `test/test-stall.js` (9 assertions — the five spots fail on
+the old code at the exact coordinates the hunt found, pass on the
+fixed code). Ball stays 27.5px; round timer, multiball, and the
+black-hole event are unchanged.
 
 ## Remaining (not Phase 2)
 

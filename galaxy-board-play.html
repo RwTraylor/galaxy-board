@@ -3078,8 +3078,8 @@ function createSim() {
     slimeTime: 0,             // >0 while bumpers pay double (10s)
     particles: [],            // splash / burst particles {x,y,vx,vy,life,max,color,size}
     popups: [],               // floating score text {x,y,text,life,color,size}
-    stats: { bumpers: 0, lanes: 0, ramps: 0, slings: 0, drains: 0, shifts: 0, lake: 0, jackpots: 0, mothership: 0, multiball: 0 },
-    ball: { x: 240, y: 64, vx: 0, vy: 0, live: false, trail: [], caught: false, lakeImmune: 0, swallowed: 0 },
+    stats: { bumpers: 0, lanes: 0, ramps: 0, slings: 0, drains: 0, shifts: 0, lake: 0, jackpots: 0, mothership: 0, multiball: 0, nudges: 0 },
+    ball: { x: 240, y: 64, vx: 0, vy: 0, live: false, trail: [], caught: false, lakeImmune: 0, swallowed: 0, stallT: 0, nudgeCooldown: 0 },
     serveTimer: 0,            // delay before serving the next ball
     gameOverAt: 0,
     walls: buildWalls(),
@@ -3290,7 +3290,7 @@ function endRound(sim) {
    ALWAYS spat back out through the warp corridor — the hole never drains.
    Cooldown keeps it from re-triggering instantly. */
 function newBall(x, y, vx, vy) {
-  return { x: x, y: y, vx: vx, vy: vy, live: true, trail: [], caught: false, lakeImmune: 0, swallowed: 0 };
+  return { x: x, y: y, vx: vx, vy: vy, live: true, trail: [], caught: false, lakeImmune: 0, swallowed: 0, stallT: 0, nudgeCooldown: 0 };
 }
 function allBalls(sim) {
   return [sim.ball].concat(sim.extraBalls);
@@ -3438,6 +3438,45 @@ function startShift(sim) {
    Circle vs line segment, circle vs circle, flipper torque. All pure math —
    no DOM, no audio, no canvas here, so node can run it.
    ========================================================================== */
+
+/* Anti-stall kick for circular blockers (closed ramps, the planet).
+   Bumpers carry this guarantee and the stall hunt proved they never stall;
+   the closed ramps and the planet did not, and a ball could come to rest
+   balanced on top of one — or wedged between one and a side wall (the
+   2026-11-26 stall hunt: 70 stalls at the right wall + closed mothership
+   ramp alone, 10 more at the left wall + closed warp ramp). On contact,
+   guarantee a minimum outward speed of 320 px/s along the normal, plus a
+   small center-ward push when the normal is nearly vertical so the ball
+   drifts off the apex instead of pogoing straight up and down on it.
+   Fast bounces are untouched: the kick only adds speed when the outward
+   component is below the floor. */
+function kickOffCircle(ball, nx, ny) {
+  var out = ball.vx * nx + ball.vy * ny;
+  if (out < 320) {
+    // Do not kick the ball into the side wall it is wedged against:
+    // if the normal points toward a wall the ball is touching, mirror
+    // the horizontal component so the kick carries the ball back into
+    // play instead of ricocheting between the wall and the circle.
+    // (Side walls are x=24 and x=456; a touching ball sits 27.5px off.)
+    var kx = nx;
+    if ((ball.x - BALL_R <= 24 + 8 && nx < 0) || (456 - ball.x - BALL_R <= 8 && nx > 0)) kx = -nx;
+    ball.vx += (320 - out) * kx;
+    ball.vy += (320 - out) * ny;
+    if (Math.abs(ball.vx) < 60) ball.vx += (ball.x < W / 2 ? 80 : -80);
+  }
+}
+
+/* Distance from a point to a line segment (pure). Used by the stall net
+   to tell a ball cradled on a flipper from a ball wedged elsewhere. */
+function distPointSeg(px, py, x1, y1, x2, y2) {
+  var dx = x2 - x1, dy = y2 - y1;
+  var len2 = dx * dx + dy * dy;
+  if (len2 === 0) return dist(px, py, x1, y1);
+  var t = ((px - x1) * dx + (py - y1) * dy) / len2;
+  t = clamp(t, 0, 1);
+  var cx = x1 + dx * t, cy = y1 + dy * t;
+  return dist(px, py, cx, cy);
+}
 
 /* Reflect + resolve a ball against a static segment. Returns true on hit. */
 function collideSegment(ball, seg, rest) {
@@ -3738,6 +3777,8 @@ function stepSim(sim, inputs, dt) {
         ball.vx -= 1.6 * pvn * pnx;
         ball.vy -= 1.6 * pvn * pny;
       }
+      // anti-stall kick: a slow ball must never balance on the planet
+      kickOffCircle(ball, pnx, pny);
     }
 
     // flippers
@@ -3792,6 +3833,9 @@ function stepSim(sim, inputs, dt) {
             ball.vx -= 1.6 * vn * nx;
             ball.vy -= 1.6 * vn * ny;
           }
+          // anti-stall kick: a slow ball must never wedge between the
+          // ramp and a side wall or balance on the ramp's top
+          kickOffCircle(ball, nx, ny);
         }
       }
     });
@@ -3854,6 +3898,37 @@ function stepSim(sim, inputs, dt) {
       var hx = (ball.x - BLACK_HOLE.x) / BLACK_HOLE.rx;
       var hy = (ball.y - BLACK_HOLE.y) / BLACK_HOLE.ry;
       if (hx * hx + hy * hy < 0.09) triggerHoleEvent(sim, ball);
+    }
+
+    // Stall safety net (backup for any wedge the kick cannot reach): a
+    // ball that sits nearly still for ~1s outside a legal rest state gets
+    // a small downward, center-ward nudge so it can never park on the
+    // table. It NEVER fires on a ball cradled on a flipper — that ball is
+    // the player's to flip — and it never runs for a swallowed or caught
+    // ball (those branches return above). A 2s cooldown keeps it from
+    // spamming if the ball lands in the same spot twice.
+    if (typeof ball.stallT !== 'number') ball.stallT = 0;
+    if (typeof ball.nudgeCooldown !== 'number') ball.nudgeCooldown = 0;
+    if (ball.nudgeCooldown > 0) ball.nudgeCooldown -= dt;
+    var spdNow = Math.sqrt(ball.vx * ball.vx + ball.vy * ball.vy);
+    var onFlip = false;
+    for (var fi = 0; fi < sim.flippers.length; fi++) {
+      var fl = sim.flippers[fi];
+      var ftx = fl.px + Math.cos(fl.angle) * fl.len, fty = fl.py + Math.sin(fl.angle) * fl.len;
+      if (distPointSeg(ball.x, ball.y, fl.px, fl.py, ftx, fty) < BALL_R + 2) { onFlip = true; break; }
+    }
+    if (spdNow < 30 && !onFlip && ball.nudgeCooldown <= 0) {
+      ball.stallT += dt;
+      if (ball.stallT >= 1.0) {
+        ball.vy += 300;
+        ball.vx += (ball.x < W / 2 ? 140 : -140);
+        ball.stallT = 0;
+        ball.nudgeCooldown = 2.0;
+        sim.stats.nudges = (sim.stats.nudges || 0) + 1;
+        sim.events.push({ type: 'nudge', x: ball.x, y: ball.y });
+      }
+    } else {
+      ball.stallT = 0;
     }
   }
   }
