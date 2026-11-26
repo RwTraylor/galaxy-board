@@ -125,6 +125,20 @@ function getJson(url) {
     if (ev.live === 2 && ev.mb >= 1) pass('black-hole event fired in the real build: multiball live=' + (ev.live + 1) + ', score=' + ev.score);
     else fail('black-hole event did not fire in the real build: ' + JSON.stringify(ev));
 
+    // player nudge: park a ball in the top-right pocket, jolt it free
+    await evaljs('(function(){var s = window.__gb.sim(); s.ball.x = 430; s.ball.y = 150; s.ball.vx = 0; s.ball.vy = 0; s.ball.swallowed = 0;})()');
+    var n1 = await evaljs('window.__gb.nudge()');
+    var n2 = await evaljs('window.__gb.nudge()');
+    // poll: the ball must leave the pocket (x>370 && y<260) within 3s
+    var nudgeOut = false;
+    for (var ni = 0; ni < 6; ni++) {
+      await sleep(500);
+      var nb = await evaljs('(function(){var b = window.__gb.sim().ball; return {x: b.x, y: b.y, live: b.live, sw: b.swallowed, caught: b.caught};})()');
+      if (!nb.live || nb.sw > 0 || nb.caught || nb.x <= 370 || nb.y >= 260) { nudgeOut = true; break; }
+    }
+    if (n1 === true && n2 === false && nudgeOut) pass('player nudge freed the pocket ball (first=true, cooldown=false)');
+    else fail('player nudge failed: first=' + n1 + ' second=' + n2 + ' freed=' + nudgeOut);
+
     // end the round -> Mission Card
     await evaljs('window.__gb.sim().roundTime = 0.05');
     await sleep(2000);

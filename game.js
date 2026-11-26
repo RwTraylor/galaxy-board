@@ -2512,6 +2512,7 @@ function createSim() {
     holeEventT: 0,            // >0 while the event payout window runs (10s)
     holeCooldown: 0,          // seconds until the hole can swallow again
     holeShake: 0,             // seconds of screen shake left
+    nudgeCooldown: 0,         // seconds until the player NUDGE button works again (~3s)
     multiballLaunches: 0,     // multiball launches this round
     extraBalls: [],           // multiball ships beyond the primary ball
     // Phase 2 — mothership jackpot (all lanes lit arms it)
@@ -2910,6 +2911,35 @@ function kickOffCircle(ball, nx, ny) {
   }
 }
 
+/* Rescue jolt: a sharp upward launch with a center-ward bias. Frees a
+   ball pinned anywhere — the top-right pocket (planet / bumper 4 / arc /
+   right wall) needs UP, not sideways: a sideways shove just bounces off
+   the planet back into the pocket (proven 2026-11-26: a (-650,+50)
+   shove freed 1/5 pocket spots, the up-jolt frees 5/5). Shared by the
+   automatic position net and the player NUDGE control. */
+function joltBall(ball) {
+  ball.vy = -700;
+  ball.vx += (ball.x < W / 2 ? 200 : -200);
+}
+
+/* Player table nudge (rescue, not a punishment): jolts every live ball.
+   No tilt penalty — this is a forgiving game. A swallowed ball is exempt
+   (it is already on its way back). Returns false while the ~3s cooldown
+   is running so the button cannot be spammed. */
+function playerNudge(sim) {
+  if (sim.nudgeCooldown > 0) return false;
+  var any = false;
+  allBalls(sim).forEach(function (ball) {
+    if (!ball.live || ball.swallowed > 0) return;
+    joltBall(ball);
+    any = true;
+  });
+  if (!any) return false;
+  sim.nudgeCooldown = 3.0;
+  sim.events.push({ type: 'playerNudge' });
+  return true;
+}
+
 /* Distance from a point to a line segment (pure). Used by the stall net
    to tell a ball cradled on a flipper from a ball wedged elsewhere. */
 function distPointSeg(px, py, x1, y1, x2, y2) {
@@ -2965,6 +2995,12 @@ function collideBumper(sim, ball, bm) {
       ball.vx += (320 - out) * nx;
       ball.vy += (320 - out) * ny;
     }
+    // a slow ball must never pogo on a bumper's apex: if it leaves the
+    // bumper moving nearly straight up/down, push it sideways toward
+    // the middle so it rolls off instead of bouncing in place (bumper
+    // 4 at the top-right trapped balls this way, 2026-11-26 — the kick
+    // kept sending them straight back up into the arc/wall pocket).
+    if (Math.abs(ball.vx) < 60) ball.vx += (ball.x < W / 2 ? 80 : -80);
   }
   bm.flash = 1;
   bm.hits++;
@@ -3081,6 +3117,7 @@ function stepSim(sim, inputs, dt) {
   if (sim.holeEventT > 0) sim.holeEventT -= dt;
   if (sim.holeCooldown > 0) sim.holeCooldown -= dt;
   if (sim.holeShake > 0) sim.holeShake -= dt;
+  if (sim.nudgeCooldown > 0) sim.nudgeCooldown -= dt;
 
   /* ---- Phase 2 timers: storm + SCOREBREAK (hole closes when both end) ---- */
   if (sim.stormT > 0) {
@@ -3374,6 +3411,34 @@ function stepSim(sim, inputs, dt) {
     } else {
       ball.stallT = 0;
     }
+
+    // Position net (backup for jitter traps the speed net cannot see):
+    // a ball that pogoes between a bumper and a wall keeps its speed
+    // up but never leaves a small box — the top-right pocket held
+    // balls for 10s+ with zero nudges. If the ball has not moved 50px
+    // from its anchor in 1.5s, fire the rescue jolt (the same up-jolt
+    // as the player NUDGE: a sideways shove was tried first and failed
+    // — the planet reflects it straight back into the pocket).
+    // Never fires on a flipper-cradled ball.
+    if (typeof ball.stallAX !== 'number') { ball.stallAX = ball.x; ball.stallAY = ball.y; ball.stallPosT = 0; }
+    // Box measure, not a radius: the pocket rattle spans ~35x60px, so a
+    // ball can sit 50px+ from the anchor diagonally while never leaving
+    // the trap. Reset only when it leaves the 100x100 box outright.
+    if (Math.abs(ball.x - ball.stallAX) > 50 || Math.abs(ball.y - ball.stallAY) > 50) {
+      ball.stallAX = ball.x; ball.stallAY = ball.y; ball.stallPosT = 0;
+    } else if (!onFlip && ball.nudgeCooldown <= 0) {
+      ball.stallPosT += dt;
+      if (ball.stallPosT >= 1.5) {
+        joltBall(ball);
+        ball.stallAX = ball.x; ball.stallAY = ball.y; ball.stallPosT = 0;
+        ball.stallT = 0;
+        ball.nudgeCooldown = 2.0;
+        sim.stats.nudges = (sim.stats.nudges || 0) + 1;
+        sim.events.push({ type: 'nudge', x: ball.x, y: ball.y });
+      }
+    } else {
+      ball.stallPosT = 0;
+    }
   }
   }
 
@@ -3435,6 +3500,7 @@ if (typeof module !== 'undefined' && module.exports) {
     triggerScorebreak: triggerScorebreak, maybeScorebreak: maybeScorebreak,
     triggerHoleEvent: triggerHoleEvent, launchMultiball: launchMultiball,
     drainBall: drainBall, liveBallCount: liveBallCount, allBalls: allBalls,
+    joltBall: joltBall, playerNudge: playerNudge,
     MUSIC_BPM: MUSIC_BPM, MUSIC_BARS: MUSIC_BARS,
     MUSIC_LOOP_STEPS: MUSIC_LOOP_STEPS,
     musicChordForBar: musicChordForBar, musicBassForBar: musicBassForBar,
@@ -3466,6 +3532,7 @@ if (isBrowser) (function () {
   var hudTime = document.getElementById('hud-time');
   var hudBalls = document.getElementById('hud-balls');
   var hudCombo = document.getElementById('hud-combo');
+  var nudgeBtn = document.getElementById('btn-nudge');
   var menuOverlay = document.getElementById('menu-overlay');
   var overOverlay = document.getElementById('gameover-overlay');
   var overScore = document.getElementById('over-score');
@@ -3580,6 +3647,7 @@ if (isBrowser) (function () {
       case 'ramp': blip(400, 1400, 0.16, 'sawtooth', 0.10); break;
       case 'warpBonus': blip(500, 2000, 0.3, 'square', 0.14); break;
       case 'drain': thud(); break;
+      case 'playerNudge': thud(); break; // table jolt: deep thud
       case 'serve': blip(600, 900, 0.08, 'sine', 0.08); break;
       case 'splatCatch': blip(220, 90, 0.16, 'square', 0.14); break;
       case 'splatLaunch': blip(300, 900, 0.14, 'sawtooth', 0.12); break;
@@ -3909,8 +3977,32 @@ if (isBrowser) (function () {
   bindPad(document.getElementById('pad-left'), 'left');
   bindPad(document.getElementById('pad-right'), 'right');
 
+  // Table nudge: a rescue jolt for a stuck ball. One tap = one jolt for
+  // every live ball (swallowed balls are exempt); the button dims for
+  // the ~3s cooldown so it cannot be spammed. No tilt penalty — this
+  // is a forgiving game. Works on touch (pointerdown, no shake needed)
+  // and on desktop via the N key. Works in every state, including the
+  // black-hole event.
+  function syncNudgeButton() {
+    if (nudgeBtn) nudgeBtn.classList.toggle('cooling', sim.nudgeCooldown > 0);
+  }
+  if (nudgeBtn) {
+    nudgeBtn.addEventListener('pointerdown', function (e) {
+      e.preventDefault();
+      audio();
+      playerNudge(sim);
+      nudgeBtn.classList.add('down');
+      syncNudgeButton();
+    });
+    var nudgeRel = function () { nudgeBtn.classList.remove('down'); };
+    nudgeBtn.addEventListener('pointerup', nudgeRel);
+    nudgeBtn.addEventListener('pointercancel', nudgeRel);
+    nudgeBtn.addEventListener('pointerleave', nudgeRel);
+  }
+
   document.addEventListener('keydown', function (e) {
     if (e.code === 'KeyM') { audio(); toggleMute(); e.preventDefault(); return; }
+    if (e.code === 'KeyN') { audio(); playerNudge(sim); syncNudgeButton(); e.preventDefault(); return; }
     if (e.code === 'ArrowLeft' || e.code === 'KeyA' || e.code === 'KeyZ') { inputs.left = true; e.preventDefault(); }
     if (e.code === 'ArrowRight' || e.code === 'KeyD') { inputs.right = true; e.preventDefault(); }
     if (e.code === 'Enter' || e.code === 'Space') {
@@ -4803,6 +4895,8 @@ if (isBrowser) (function () {
       hudCombo.textContent = sim.combo > 1 ? 'COMBO x' + sim.combo : '';
       hudCombo.classList.toggle('hot', sim.combo >= 3);
     }
+    // the NUDGE button dims while its ~3s cooldown runs
+    if (nudgeBtn) nudgeBtn.classList.toggle('cooling', sim.nudgeCooldown > 0);
   }
 
   function showGameOver() {
@@ -4942,6 +5036,7 @@ if (isBrowser) (function () {
      no effect on gameplay — the game works identically without it. */
   window.__gb = {
     sim: function () { return sim; },
+    nudge: function () { return playerNudge(sim); },
     startRound: startRound,
     startTournamentRound: function (tag) { tourney = null; startRound(tag || 'YOU'); },
     tourney: function () { return tourney; }

@@ -102,10 +102,12 @@ at phone (390×844), tablet (820×1180) and desktop (1440×900) widths.
 | `test/test-phase3.js` | Phase 3 headless tests: bigger ball, multiball, black-hole event (27 assertions) |
 | `test/test-phase3-1.js` | Phase 3.1 headless tests: 2.5x comet ball, sparkles, music pattern (16 assertions) |
 | `test/test-stall.js` | Stall tests: the five hunt-found spots, the anti-stall kick, the safety-net nudge (9 assertions) |
-| `test/stall-hunt.js` | Stall-hunt soak: grid + targeted probes + multiball chaos; prints every stall found (diagnostic) |
+| `test/test-stall-topright.js` | Top-right pocket tests: position-net rescue + player NUDGE (16 assertions) |
+| `test/stall-hunt.js` | Stall-hunt soak: grid + targeted probes + multiball chaos + storm grid; speed + position-trap detection; prints every stall found (diagnostic) |
+| `test/repro-topright.js` | Repro for the top-right pocket: drops the ball at the pocket spots and reports whether it stays parked (diagnostic) |
 | `test/audio-probe.js` | Real headless-browser audio capture: records the actual WebAudio mix via MediaRecorder |
 | `test/audio-analyze.js` | Decodes a probe recording and reports RMS + per-frequency energy per second |
-| `test/draw-smoke.js` | Headless Chromium draw smoke: attract mode, black-hole event + multiball, Mission Card render |
+| `test/draw-smoke.js` | Headless Chromium draw smoke: attract mode, black-hole event + multiball, player-nudge pocket rescue, Mission Card render |
 | `README.md` | This file |
 
 ## Verification (proof, not promises)
@@ -117,8 +119,9 @@ node test/test-phase2.js        # 49 headless assertions (Phase 2)
 node test/test-phase3.js        # 27 headless assertions (Phase 3)
 node test/test-phase3-1.js      # 16 headless assertions (Phase 3.1: comet ball + music pattern)
 node test/test-stall.js         # 9 headless assertions (stall fix: five spots, kick, nudge)
+node test/test-stall-topright.js # 16 headless assertions (top-right pocket rescue + player NUDGE)
 node test/stall-hunt.js         # stall-hunt soak (diagnostic: prints any stall found)
-node test/draw-smoke.js         # headless Chromium: attract mode, black-hole event + multiball, Mission Card render
+node test/draw-smoke.js         # headless Chromium: attract mode, black-hole event + multiball, player-nudge rescue, Mission Card render
 node test/audio-probe.js --seconds 12 --out /tmp/audio-probe.webm   # real-audio capture of the mix
 node test/audio-analyze.js /tmp/audio-probe.webm                     # RMS + per-frequency energy per second
 python3 build-single.py         # regenerate galaxy-board-play.html
@@ -316,6 +319,38 @@ wall bridges to the flipper — an outlane soak measured 29% drains,
 safety-net nudge) is unchanged; the full stall hunt re-run at the new
 size found **0 stalls**. Tests updated: phase3-1 (16) and stall (9)
 now assert the 18.3px ball and the new clearances.
+
+## Top-right pocket + player NUDGE — BUILT 2026-11-26 (verified, see above)
+
+Ricket sent a screenshot: the ball parked at the top-right, by the
+mothership ramp, while BLACK HOLE EVENT counted down. The first stall
+fix had missed it — the old hunt only checked for a ball sitting
+nearly still, and this ball keeps its speed up: it pogoes in a pocket
+bounded by the planet (372,165), bumper 4 (403,211), the top arc, and
+the right wall, the bumper kick feeding the rattle. Repro
+(`test/repro-topright.js`): every spot near the pocket ended in a
+10-second timeout inside a ~30px box, zero nudges. Two things were
+wrong: the rescue impulse and the detector. A sideways shove fails —
+the planet reflects it straight back into the pocket (1/5 spots
+freed); the escape has to go UP, over the planet, so the rescue jolt
+is now a sharp upward launch with a center-ward bias (vy −700, vx
+±200 toward the middle — 5/5 spots freed). And the position net's
+anchor now uses a 100×100 box, not a 50px radius, because the rattle
+spans ~35×60px and the radius measure kept resetting. The hunt
+(`test/stall-hunt.js`) now detects position traps too and runs the
+grid with the black-hole storm pulling: **0 stalls, 0 trapped**
+across all four phases. Ricket also asked for a way to free the ball
+himself, so there is now a **NUDGE** button on the phone layout
+(between the flip pads) and the **N** key on computer: one tap jolts
+every live ball with the same rescue jolt (a swallowed ball is
+exempt), with a ~3s cooldown shown by the button dimming. No tilt
+penalty — it is a rescue, not a punishment. It works in every state,
+including during the black-hole event. New tests:
+`test/test-stall-topright.js` (16 assertions — the pocket spots, the
+cooldown, the swallowed-ball exemption, multiball, the event), and the
+draw smoke now parks a ball in the pocket in the real build and
+verifies the nudge frees it. Ball stays 18.3px; round timer,
+multiball, and the black-hole event are unchanged.
 
 ## Remaining (not Phase 2)
 

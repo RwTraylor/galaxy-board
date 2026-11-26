@@ -228,6 +228,9 @@ body {
   touch-action: none;
 }
 #pad-right { color: #ff2bd6; border-color: #ff2bd6; box-shadow: 0 0 14px rgba(255, 43, 214, 0.4); }
+#btn-nudge { flex: 0 0 96px; color: #ffe600; border-color: #ffe600; box-shadow: 0 0 14px rgba(255, 230, 0, 0.4); }
+#btn-nudge.cooling { opacity: 0.35; box-shadow: none; }
+#btn-nudge.down { background: #ffe600; color: #05051a; }
 #flipper-pads button.down {
   background: #00f0ff;
   color: #05051a;

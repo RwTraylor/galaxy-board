@@ -2,7 +2,11 @@
    Spawns the ball at many positions/velocities, runs the real 240 Hz
    physics, and logs every spot where the ball sits nearly still for >1s
    while NOT in a legal rest state (cradled on a flipper, swallowed by the
-   black hole, or sinking in the slime lake).
+   black hole, or sinking in the slime lake) — AND every spot where the
+   ball keeps its speed up but never leaves a 50px box for >2s (a jitter
+   trap: the top-right pocket held balls for 10s+ with speed above the
+   stall threshold, so the speed check alone was blind to it).
+   Phase D runs the same grid with the black-hole storm pulling.
    Usage: node test/stall-hunt.js — prints stalls and exits 0. */
 'use strict';
 
@@ -44,9 +48,10 @@ function onFlipper(sim, ball) {
 }
 
 /* Run one trial. Returns { outcome, x, y, ticks }.
-   outcome: 'stall' | 'cradled' | 'drain' | 'timeout' | 'swallowed' | 'caught' */
+   outcome: 'stall' | 'trapped' | 'cradled' | 'drain' | 'timeout' | 'swallowed' | 'caught' */
 function runTrial(sim, maxTicks, inputs) {
   var slowRun = 0;
+  var ax = null, ay = null, posRun = 0;
   for (var t = 0; t < maxTicks; t++) {
     g.stepSim(sim, inputs || { left: false, right: false }, g.STEP);
     var b = sim.ball;
@@ -61,7 +66,18 @@ function runTrial(sim, maxTicks, inputs) {
         slowRun++;
         if (slowRun >= STALL_TICKS) return { outcome: 'cradled', x: b.x, y: b.y, ticks: t };
       } else slowRun = 0;
+      ax = null; posRun = 0; // cradled is legal; reset the position anchor
       continue;
+    }
+    // Position trap: the ball keeps its speed up (bumper kick) but never
+    // leaves a 50px box. The sim's own rescue jolt fires at 1.5s and
+    // re-fires on a 1.5s-detect + 2s-cooldown cycle, so only call it a
+    // trap if the ball is STILL boxed at 5.0s (two full rescue cycles).
+    if (ax === null) { ax = b.x; ay = b.y; posRun = 0; }
+    else if (Math.abs(b.x - ax) > 50 || Math.abs(b.y - ay) > 50) { ax = b.x; ay = b.y; posRun = 0; }
+    else {
+      posRun++;
+      if (posRun >= 1200) return { outcome: 'trapped', x: b.x, y: b.y, ticks: t };
     }
     var sp2 = Math.sqrt(b.vx * b.vx + b.vy * b.vy);
     if (sp2 < SPEED_STALL) {
@@ -75,12 +91,12 @@ function runTrial(sim, maxTicks, inputs) {
 
 var stalls = [];
 var cradled = [];
-var counts = { stall: 0, cradled: 0, drain: 0, timeout: 0, swallowed: 0, caught: 0 };
+var counts = { stall: 0, trapped: 0, cradled: 0, drain: 0, timeout: 0, swallowed: 0, caught: 0 };
 
 function record(res, sx, sy, svx, svy, rampState) {
   counts[res.outcome] = (counts[res.outcome] || 0) + 1;
-  if (res.outcome === 'stall') {
-    stalls.push({ from: [sx, sy, svx, svy], at: [Math.round(res.x * 10) / 10, Math.round(res.y * 10) / 10], ticks: res.ticks, ramps: rampState });
+  if (res.outcome === 'stall' || res.outcome === 'trapped') {
+    stalls.push({ outcome: res.outcome, from: [sx, sy, svx, svy], at: [Math.round(res.x * 10) / 10, Math.round(res.y * 10) / 10], ticks: res.ticks, ramps: rampState });
   } else if (res.outcome === 'cradled') {
     cradled.push({ from: [sx, sy, svx, svy], at: [Math.round(res.x * 10) / 10, Math.round(res.y * 10) / 10], ticks: res.ticks, ramps: rampState });
   }
@@ -163,15 +179,41 @@ for (var c = 0; c < 20; c++) {
   }
   if (found) {
     chaosStalls++;
-    stalls.push({ from: ['multiball chaos', c, 0, 0], at: [Math.round(found.x * 10) / 10, Math.round(found.y * 10) / 10], ticks: t2, ramps: 'default' });
+    stalls.push({ outcome: 'stall', from: ['multiball chaos', c, 0, 0], at: [Math.round(found.x * 10) / 10, Math.round(found.y * 10) / 10], ticks: t2, ramps: 'default' });
   }
 }
 console.log('Phase C multiball chaos: ' + chaosStalls + ' stalls in 20 runs');
 
+/* ---- Phase D: storm-on grid soak — the black hole pulls toward (222,375)
+   for the whole trial. The pull can pin a ball against a wall or in a
+   pocket the calm-state hunt never sees. ---- */
+function stormSim() {
+  var sim = freshSim();
+  sim.holeActive = true;
+  sim.stormT = 9999;
+  return sim;
+}
+var stormTrials = 0;
+for (var y = 60; y <= 780; y += 30) {
+  for (var x = 40; x <= 440; x += 20) {
+    for (var vi = 0; vi < vels.length; vi++) {
+      var sim = stormSim();
+      var swapped = (stormTrials % 2 === 1);
+      if (swapped) { sim.ramps[0].open = false; sim.ramps[1].open = true; }
+      placeBall(sim, x, y, vels[vi][0], vels[vi][1]);
+      var res = runTrial(sim, MAX_TICKS);
+      record(res, x, y, vels[vi][0], vels[vi][1], (swapped ? 'swapped' : 'default') + '+storm');
+      stormTrials++;
+    }
+  }
+}
+console.log('Phase D storm grid soak: ' + stormTrials + ' trials');
+console.log('  outcomes: ' + JSON.stringify(counts));
+
 /* ---- Report ---- */
 console.log('\n=== STALLS (' + stalls.length + ') ===');
 stalls.forEach(function (s) {
-  console.log('STALL at (' + s.at[0] + ', ' + s.at[1] + ') from (' + s.from.join(', ') + ') ramps=' + s.ramps);
+  console.log((s.outcome === 'trapped' ? 'TRAPPED' : 'STALL') + ' at (' + s.at[0] + ', ' + s.at[1] + ') from (' + s.from.join(', ') + ') ramps=' + s.ramps);
 });
 console.log('\n=== CRADLED ON FLIPPER (' + cradled.length + ', legal) ===');
 cradled.slice(0, 20).forEach(function (s) {
