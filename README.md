@@ -110,6 +110,7 @@ at phone (390×844), tablet (820×1180) and desktop (1440×900) widths.
 | `test/audio-probe.js` | Real headless-browser audio capture: records the actual WebAudio mix via MediaRecorder |
 | `test/audio-analyze.js` | Decodes a probe recording and reports RMS + per-frequency energy per second |
 | `test/draw-smoke.js` | Headless Chromium draw smoke: attract mode, black-hole event + multiball, player-nudge pocket rescue, Mission Card render |
+| `test/parallax-motion.js` | Four-plane depth verification: no-sway stability, ball-bottom vs ball-top frame pair (per-layer offsets + rates), attract camera ratios, synthetic tilt clamp + TILT OFF toggle, edge-exposure probe; encodes the camera-follow + tilt clips |
 | `README.md` | This file |
 
 ## Verification (proof, not promises)
@@ -124,6 +125,7 @@ node test/test-stall.js         # 9 headless assertions (stall fix: five spots, 
 node test/test-stall-topright.js # 16 headless assertions (top-right pocket rescue + player NUDGE)
 node test/stall-hunt.js         # stall-hunt soak (diagnostic: prints any stall found)
 node test/draw-smoke.js         # headless Chromium: attract mode, black-hole event + multiball, player-nudge rescue, Mission Card render
+node test/parallax-motion.js     # four-plane depth: no-sway, frame pair, attract ratios, tilt clamp + toggle, edge probe, clips
 node test/audio-probe.js --seconds 12 --out /tmp/audio-probe.webm   # real-audio capture of the mix
 node test/audio-analyze.js /tmp/audio-probe.webm                     # RMS + per-frequency energy per second
 python3 build-single.py         # regenerate galaxy-board-play.html

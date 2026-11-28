@@ -763,6 +763,7 @@ body.touch .kb-hint { display: none; }
         <button id="btn-tourney" type="button">TOURNAMENT</button>
       </div>
       <button id="btn-motion" type="button" class="ghost hidden">ENABLE TILT VIEW</button>
+      <button id="btn-tilt" type="button" class="ghost">TILT: ON</button>
       <p class="blink">— TAP TO START —</p>
       <div class="scores">
         <h2>TOP PILOTS</h2>
@@ -5202,19 +5203,8 @@ if (isBrowser) (function () {
     }
   }
 
-  /* ------------------------------ starfield (fallback) -------------------- */
-  // Used only until the art background loads. The art has its own
-  // starfield; this is the loading fallback, drawn under the menu overlay.
-  var stars = [];
-  for (var i = 0; i < 130; i++) {
-    stars.push({
-      x: Math.random() * W, y: Math.random() * H,
-      r: Math.random() * 1.6 + 0.5,
-      c: ['#ffffff', '#00f0ff', '#ff2bd6', '#ffe600'][Math.floor(Math.random() * 4)],
-      ph: Math.random() * Math.PI * 2, sp: 0.5 + Math.random() * 2
-    });
-  }
-  // scanline pattern, drawn as a translucent overlay each frame
+  /* ------------------------------ scanline pattern ---------------------- */
+  // Drawn as a translucent overlay each frame, on the glass plane.
   var scan = document.createElement('canvas');
   scan.width = 4; scan.height = 4;
   var sctx = scan.getContext('2d');
@@ -5473,36 +5463,47 @@ if (isBrowser) (function () {
     ctx.restore();
   }
 
-  /* ------------------------------ parallax (look-through-glass) --------- */
-  /* The glass sits ~6 inches above the board. Far = board art (least),
-     mid = starfield, live = the table itself, glass = the glare on top
-     (most). One shared sway/tilt/follow vector, per-layer rates, so the
-     separation between layers reads constantly — a person watching for
-     two seconds must see the layers move.
-     The live layer rides WITH the art on sway/tilt/follow (same plane,
-     same offset): the art heads are static, so any steady offset
-     between the live rings and the faces they belong to would detach
-     them — the codebase caps that at ±10-12px for bumper glides. The
-     differential lives in the stars (mid) and the glass (near), plus
-     the full 1x shake on the live layer, which is transient. */
+  /* ------------------------------ parallax (four-plane depth) --------- */
+  /* Ricket's depth guide (Nov 28, 2026 — replaces the rejected 7fe8939
+     sway model, which drifted the whole table art + live layer together
+     at 0.35x and moved on its own). Four Z-planes, NO autonomous drift:
+     the table NEVER moves on its own — layers move only from the camera
+     (ball follow) + device tilt (+ transient shake, which stays).
+     - DEEP (slowest, 0.4x): nebula + starfield, pre-rendered oversized;
+       peeks at the table edges and shows through the black-hole vortex.
+     - SUB-PLAYFIELD (medium-slow, 0.6x): canvas-drawn circuit traces,
+       gears and recessed panels sitting just beneath the glass; visible
+       at the table edges, around the ramp mouths, through the hole.
+     - PLAYFIELD (anchor, 1.0x): the board art + every physics-active
+       object (bumpers, flippers, slingshots, ball). Moves 1:1 with the
+       camera ONLY — parallax is NEVER applied to physics objects, so
+       the ball can never separate from its bumpers/flippers.
+     - UPPER HABRAILS + GLASS (fastest, -1.5x, INVERSE): glowing wire
+       arcs tracking the art's ramp paths, glass glare + scratches on
+       the top glass. A fake drop-shadow layer sits just beneath the
+       wires at -1.275x (0.85x the ramp rate) to sell the height.
+     Camera: vertical follow only, ball centroid Y -> +/-20px, lerped
+     (the ghost ball drives it in attract mode). Tilt: 0.8 px/deg,
+     clamped to +/-12 deg (max 9.6px tilt vector; the glass tilt
+     contribution caps at 14.4px). The playfield offset is clamped to
+     +/-30px, inside the art's 32px oversize margin, so no edge ever
+     bleeds. Every plane canvas is oversized 96px per side (20% of the
+     480px width) against a max plane offset of 44.4px (upper). */
   var PAR = {
-    swayAmp: 48, swayXPeriod: 10, swayYPeriod: 13,
-    tiltScale: 1.2, tiltMaxDeg: 30,
-    followAmp: 10, followLerp: 0.06,
-    sharedClamp: 20, farMargin: 32
+    deepRate: 0.4, subRate: 0.6, upperRate: -1.5, shadowRate: -1.275,
+    tiltScale: 0.8, tiltMaxDeg: 12,
+    followAmp: 20, followLerp: 0.06, tiltLerp: 0.08,
+    playClamp: 30, artMargin: 32, planeMargin: 96
   };
   var parFollow = { x: 0, y: 0 };
   var parMotion = { x: 0, y: 0, tx: 0, ty: 0, active: false, seen: false,
     nGamma: 0, nBeta: 0, lastGamma: 0, lastBeta: 0 };
-  var parFar = { x: 0, y: 0 }, parMid = { x: 0, y: 0 },
-      parLive = { x: 0, y: 0 }, parGlass = { x: 0, y: 0 },
-      parSway = { x: 0, y: 0 };
+  var parDeep = { x: 0, y: 0 }, parSub = { x: 0, y: 0 },
+      parPlay = { x: 0, y: 0 }, parShadow = { x: 0, y: 0 },
+      parUpper = { x: 0, y: 0 };
   var bgFxEl = document.getElementById('bg-fx');
-  function wrapPar(v, lo, hi) {
-    var r = hi - lo;
-    return ((((v - lo) % r) + r) % r) + lo;
-  }
   function onDeviceOrientation(e) {
+    if (!tiltEnabled) return; // TILT OFF: sensor input ignored entirely
     if (e.gamma == null || e.beta == null) return;
     parMotion.lastGamma = e.gamma; parMotion.lastBeta = e.beta;
     if (!parMotion.seen) {
@@ -5512,6 +5513,8 @@ if (isBrowser) (function () {
     }
     // Tilt the device right -> the view shifts left, as if looking
     // through a window you are rotating. Near layers shift most.
+    // Tightly clamped: +/-12 deg at 0.8 px/deg is 9.6px max, so nudging
+    // the table never gets nauseating.
     var dg = clamp(e.gamma - parMotion.nGamma, -PAR.tiltMaxDeg, PAR.tiltMaxDeg);
     var db = clamp(e.beta - parMotion.nBeta, -PAR.tiltMaxDeg, PAR.tiltMaxDeg);
     parMotion.tx = -dg * PAR.tiltScale;
@@ -5530,24 +5533,229 @@ if (isBrowser) (function () {
   // permission gesture — requestPermission exists there. If no event
   // has arrived a few seconds after load, offer a one-tap enable in
   // the menu; the listener above is already in place, so granting it
-  // just lets the events flow. No sensor at all -> drift fallback.
+  // just lets the events flow. No sensor at all -> camera-only
+  // parallax (there is no drift fallback any more: the table never
+  // moves on its own). The button is iOS-only in practice: it appears
+  // only where requestPermission exists, so it never shows on
+  // Android/Pixel when the sensor works.
   window.addEventListener('deviceorientation', onDeviceOrientation);
   if (typeof DeviceOrientationEvent !== 'undefined' &&
       typeof DeviceOrientationEvent.requestPermission === 'function') {
     setTimeout(function () {
-      if (!parMotion.seen) {
+      if (tiltEnabled && !parMotion.seen) {
         var motionBtn = document.getElementById('btn-motion');
         if (motionBtn) {
           motionBtn.classList.remove('hidden');
           motionBtn.addEventListener('click', function () {
             DeviceOrientationEvent.requestPermission().then(function (state) {
               if (state === 'granted') motionBtn.classList.add('hidden');
-            }).catch(function () { /* stay on the drift fallback */ });
+            }).catch(function () { /* camera-only parallax */ });
           });
         }
       }
     }, 4000);
   }
+
+  /* TILT ON/OFF toggle on the menu (persisted, default ON). OFF zeroes
+     the tilt vector at once and ignores the sensor entirely; camera
+     follow keeps working. */
+  var TILT_KEY = 'galaxyBoardTilt';
+  var tiltEnabled = true;
+  try { tiltEnabled = localStorage.getItem(TILT_KEY) !== '0'; } catch (e) {}
+  function setTiltEnabled(on) {
+    tiltEnabled = !!on;
+    try { localStorage.setItem(TILT_KEY, tiltEnabled ? '1' : '0'); } catch (e) {}
+    if (!tiltEnabled) {
+      parMotion.x = 0; parMotion.y = 0; parMotion.tx = 0; parMotion.ty = 0;
+    }
+    var btn = document.getElementById('btn-tilt');
+    if (btn) btn.textContent = tiltEnabled ? 'TILT: ON' : 'TILT: OFF';
+  }
+  bindBtn('btn-tilt', function () { setTiltEnabled(!tiltEnabled); });
+  setTiltEnabled(tiltEnabled); // sync the button label at load
+
+  /* ---- pre-rendered depth planes (built once, blitted per frame) ---- */
+  /* Every plane canvas is (W + 2*96) x (H + 2*96) logical px at DPR, so
+     drawing it at (-96 + offset) covers the stage at any legal offset.
+     Plane drawing uses stage coords: the context is translated +96. */
+  function planeCanvas() {
+    var c = document.createElement('canvas');
+    c.width = Math.round((W + PAR.planeMargin * 2) * DPR);
+    c.height = Math.round((H + PAR.planeMargin * 2) * DPR);
+    var g = c.getContext('2d');
+    g.setTransform(DPR, 0, 0, DPR, 0, 0);
+    g.translate(PAR.planeMargin, PAR.planeMargin);
+    return { c: c, g: g };
+  }
+  function mulberry32(seed) {
+    var a = seed;
+    return function () {
+      a |= 0; a = (a + 0x6D2B79F5) | 0;
+      var t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+  /* DEEP: nebula blobs + a dense starfield on near-black. Mostly hidden
+     behind the opaque art — it reads at the table edges (where the art
+     has shifted away) and through the black-hole vortex. */
+  function buildDeepCanvas() {
+    var p = planeCanvas(), g = p.g;
+    g.fillStyle = '#04041a';
+    g.fillRect(-PAR.planeMargin, -PAR.planeMargin, W + PAR.planeMargin * 2, H + PAR.planeMargin * 2);
+    var nebulae = [
+      [90, 140, 190, 'rgba(255,43,214,0.20)'], [400, 620, 210, 'rgba(0,240,255,0.16)'],
+      [120, 700, 130, 'rgba(255,230,0,0.10)'], [390, 110, 150, 'rgba(180,77,255,0.18)'],
+      [240, 380, 260, 'rgba(40,60,180,0.14)']
+    ];
+    nebulae.forEach(function (n) {
+      var grad = g.createRadialGradient(n[0], n[1], 0, n[0], n[1], n[2]);
+      grad.addColorStop(0, n[3]);
+      grad.addColorStop(1, 'rgba(0,0,0,0)');
+      g.fillStyle = grad;
+      g.fillRect(n[0] - n[2], n[1] - n[2], n[2] * 2, n[2] * 2);
+    });
+    var rnd = mulberry32(20261128);
+    var cols = ['#ffffff', '#ffffff', '#00f0ff', '#ff2bd6', '#ffe600'];
+    for (var i = 0; i < 420; i++) {
+      var x = -PAR.planeMargin + rnd() * (W + PAR.planeMargin * 2);
+      var y = -PAR.planeMargin + rnd() * (H + PAR.planeMargin * 2);
+      var r = 0.5 + rnd() * 1.7;
+      g.globalAlpha = 0.35 + rnd() * 0.65;
+      g.fillStyle = cols[Math.floor(rnd() * cols.length)];
+      g.fillRect(x, y, r, r);
+    }
+    g.globalAlpha = 1;
+    return p.c;
+  }
+  /* SUB-PLAYFIELD: circuit traces, gears, recessed panels — machinery
+     sitting just beneath the glass. Mostly transparent: it reads only
+     where it peeks (table edges, around the ramp mouths, the hole). */
+  function buildSubCanvas() {
+    var p = planeCanvas(), g = p.g;
+    function trace(x1, y1, x2, y2, color) {
+      g.strokeStyle = color || 'rgba(0,240,255,0.35)';
+      g.lineWidth = 1.5;
+      g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.stroke();
+      g.fillStyle = color || 'rgba(0,240,255,0.5)';
+      g.beginPath(); g.arc(x2, y2, 3, 0, Math.PI * 2); g.fill();
+    }
+    function gear(cx, cy, r) {
+      g.save();
+      g.translate(cx, cy);
+      g.fillStyle = '#14142a';
+      g.strokeStyle = 'rgba(0,240,255,0.45)';
+      g.lineWidth = 1.5;
+      for (var i = 0; i < 8; i++) {
+        g.save(); g.rotate(i * Math.PI / 4);
+        g.fillRect(-2.5, -r - 6, 5, 7);
+        g.restore();
+      }
+      g.beginPath(); g.arc(0, 0, r, 0, Math.PI * 2); g.fill(); g.stroke();
+      g.beginPath(); g.arc(0, 0, r * 0.35, 0, Math.PI * 2);
+      g.fillStyle = '#05050f'; g.fill(); g.stroke();
+      g.restore();
+    }
+    // edge frame: dark metal rim + circuit traces jogging in from it
+    g.strokeStyle = '#0d0d1e'; g.lineWidth = 10;
+    g.strokeRect(3, 3, W - 6, H - 6);
+    g.strokeStyle = '#232348'; g.lineWidth = 2;
+    g.strokeRect(10, 10, W - 20, H - 20);
+    var i, x, y;
+    for (i = 0; i < 7; i++) { // top + bottom edge traces
+      x = 40 + i * 62;
+      trace(x, 12, x + 14, 34); trace(x + 220, H - 12, x + 206, H - 34);
+    }
+    for (i = 0; i < 9; i++) { // left + right edge traces
+      y = 60 + i * 78;
+      trace(12, y, 34, y + 14); trace(W - 12, y, W - 34, y + 14);
+    }
+    gear(30, 128, 15);
+    gear(450, 668, 17);
+    gear(452, 120, 12);
+    // recessed score displays: dark panels + screw heads, no text.
+    [[16, 748], [388, 748]].forEach(function (pt) {
+      g.fillStyle = '#05050f';
+      g.fillRect(pt[0], pt[1], 76, 26);
+      g.strokeStyle = '#222244'; g.lineWidth = 1.5;
+      g.strokeRect(pt[0] + 0.5, pt[1] + 0.5, 75, 25);
+      [[5, 5], [71, 5], [5, 21], [71, 21]].forEach(function (s) {
+        g.fillStyle = '#8888bb';
+        g.beginPath(); g.arc(pt[0] + s[0], pt[1] + s[1], 1.5, 0, Math.PI * 2); g.fill();
+      });
+      g.strokeStyle = 'rgba(57,255,106,0.25)';
+      g.beginPath(); g.moveTo(pt[0] + 10, pt[1] + 13); g.lineTo(pt[0] + 66, pt[1] + 13); g.stroke();
+    });
+    // ramp surrounds: traces + a thin rail ring around each ramp mouth
+    buildRamps().forEach(function (r) {
+      g.strokeStyle = 'rgba(0,240,255,0.35)'; g.lineWidth = 1.5;
+      g.beginPath(); g.arc(r.x, r.y, r.r + 14, 0, Math.PI * 2); g.stroke();
+      trace(r.x - r.r - 26, r.y - 10, r.x - r.r - 8, r.y - 10);
+      trace(r.x + r.r + 26, r.y + 12, r.x + r.r + 8, r.y + 12);
+      trace(r.x, r.y - r.r - 26, r.x, r.y - r.r - 8, 'rgba(255,43,214,0.4)');
+    });
+    // through the hole: traces + a gear inside the vortex ellipse
+    g.save();
+    g.beginPath();
+    g.ellipse(BLACK_HOLE.x, BLACK_HOLE.y, BLACK_HOLE.rx, BLACK_HOLE.ry, BLACK_HOLE.tilt, 0, Math.PI * 2);
+    g.clip();
+    trace(140, 330, 200, 360); trace(310, 330, 260, 380);
+    trace(150, 420, 210, 400, 'rgba(255,43,214,0.4)'); trace(320, 420, 270, 395);
+    gear(BLACK_HOLE.x, BLACK_HOLE.y, 26);
+    g.restore();
+    return p.c;
+  }
+  /* The wire-rail paths, shared by the shadow layer (dark, offset) and
+     the upper layer (glowing). Tracks the art's ramp paths: rings around
+     both ramp mouths, one long rail over the top lanes, side runs. */
+  function drawWirePaths(g) {
+    buildRamps().forEach(function (r) {
+      g.beginPath(); g.arc(r.x, r.y, r.r + 9, 0, Math.PI * 2); g.stroke();
+      g.beginPath(); g.arc(r.x, r.y, r.r + 18, 0, Math.PI * 2); g.stroke();
+    });
+    g.beginPath(); g.moveTo(52, 215);
+    g.quadraticCurveTo(240, 58, 428, 215); g.stroke();
+    g.beginPath(); g.moveTo(26, 230); g.quadraticCurveTo(40, 380, 26, 520); g.stroke();
+    g.beginPath(); g.moveTo(454, 230); g.quadraticCurveTo(440, 380, 454, 520); g.stroke();
+  }
+  /* UPPER HABRAILS: glowing wire arcs on the top glass (+ fine
+     scratches). Fastest plane, inverse to the camera. */
+  function buildUpperCanvas() {
+    var p = planeCanvas(), g = p.g;
+    var rnd = mulberry32(777);
+    g.strokeStyle = 'rgba(125,249,255,0.28)'; g.lineWidth = 6;
+    drawWirePaths(g);
+    g.strokeStyle = 'rgba(255,255,255,0.85)'; g.lineWidth = 1.5;
+    drawWirePaths(g);
+    // fine scratches on the top glass
+    for (var i = 0; i < 24; i++) {
+      var x = rnd() * W, y = rnd() * H, a = rnd() * Math.PI, len = 20 + rnd() * 70;
+      g.strokeStyle = 'rgba(255,255,255,' + (0.04 + rnd() * 0.06).toFixed(2) + ')';
+      g.lineWidth = 1;
+      g.beginPath();
+      g.moveTo(x, y);
+      g.lineTo(x + Math.cos(a) * len, y + Math.sin(a) * len);
+      g.stroke();
+    }
+    return p.c;
+  }
+  /* FAKE DROP SHADOWS: the same wire paths, dark and soft, baked offset
+     (+4,+5) in the canvas and blitted at 0.85x the ramp rate — the
+     shadow lags its wire slightly, which sells the height. */
+  function buildShadowCanvas() {
+    var p = planeCanvas(), g = p.g;
+    g.save();
+    g.translate(4, 5);
+    g.shadowColor = 'rgba(0,0,0,0.8)'; g.shadowBlur = 6;
+    g.strokeStyle = 'rgba(0,0,0,0.45)'; g.lineWidth = 8;
+    drawWirePaths(g);
+    g.restore();
+    return p.c;
+  }
+  var deepCanvas = buildDeepCanvas();
+  var subCanvas = buildSubCanvas();
+  var upperCanvas = buildUpperCanvas();
+  var shadowCanvas = buildShadowCanvas();
 
   /* Cached gradients (built once — the frame loop never allocates). */
   var atmoGrad = null, glareGrad = null;
@@ -5570,8 +5778,8 @@ if (isBrowser) (function () {
     var p = (sim.time % 8) / 8;
     var gx = -260 + p * (W + 520);
     ctx.save();
-    // the glare is the nearest thing on the glass: full glass offset
-    ctx.translate(gx + parGlass.x, parGlass.y);
+    // the glare is the nearest thing on the glass: full upper offset
+    ctx.translate(gx + parUpper.x, parUpper.y);
     ctx.rotate(0.28);
     ctx.fillStyle = glareGrad;
     ctx.fillRect(-55, -200, 110, 1200);
@@ -5591,68 +5799,81 @@ if (isBrowser) (function () {
       var mAmp = 14 * (1 - msElapsed / 0.8);
       shx += (Math.random() - 0.5) * mAmp; shy += (Math.random() - 0.5) * mAmp;
     }
-    // Parallax: one shared camera vector (sway + tilt + ball follow),
-    // per-layer rates. The sway is a continuous slow drift, always
-    // moving — sim.time runs in attract mode too, so the menu drifts.
-    // Tilt comes from the device sensor, lerped so it glides, never
-    // snaps. Follow tracks the live ball (the ghost ball in attract).
-    var swayX = Math.sin(sim.time * (Math.PI * 2 / PAR.swayXPeriod)) * PAR.swayAmp;
-    var swayY = Math.cos(sim.time * (Math.PI * 2 / PAR.swayYPeriod)) * PAR.swayAmp;
-    parSway.x = swayX; parSway.y = swayY;
-    parMotion.x += (parMotion.tx - parMotion.x) * 0.08;
-    parMotion.y += (parMotion.ty - parMotion.y) * 0.08;
-    var folTX = 0, folTY = 0, nLive = 0, sumX = 0, sumY = 0;
+    // Parallax, four-plane model (see the PAR block): NO sway — the
+    // table never moves on its own. Camera = vertical ball follow only
+    // (the ghost ball drives it in attract mode), lerped so it glides.
+    // Tilt = the device sensor, lerped, tightly clamped. One base
+    // vector (camera + tilt); every plane rates against it, so the
+    // layer separation is exact: deep 0.4x, sub 0.6x, playfield 1.0x
+    // (the anchor), shadow -1.275x, upper/glass -1.5x (inverse).
+    parMotion.x += (parMotion.tx - parMotion.x) * PAR.tiltLerp;
+    parMotion.y += (parMotion.ty - parMotion.y) * PAR.tiltLerp;
+    var folTY = 0, nLive = 0, sumY = 0;
     allBalls(sim).forEach(function (b) {
-      if (b.live) { sumX += b.x; sumY += b.y; nLive++; }
+      if (b.live) { sumY += b.y; nLive++; }
     });
     if (nLive > 0) {
-      folTX = ((sumX / nLive) - W / 2) / (W / 2) * PAR.followAmp;
       folTY = ((sumY / nLive) - H / 2) / (H / 2) * PAR.followAmp;
     }
-    parFollow.x += (folTX - parFollow.x) * PAR.followLerp;
+    parFollow.x = 0;
     parFollow.y += (folTY - parFollow.y) * PAR.followLerp;
-    // Shared camera (far + live ride it together): sway + tilt + follow,
-    // clamped so the table never slides far enough to expose an edge.
-    // Sway rate 0.35 (not 0.25): at 0.25 the art's 2s frame-pair delta
-    // landed at ~8px once the ball-follow noise worked against it; 0.35
-    // keeps it double digits. Live still rides WITH the art, so the
-    // bumper-ring anchoring is unchanged.
-    var camX = clamp(0.35 * swayX + 0.5 * parMotion.x + parFollow.x, -PAR.sharedClamp, PAR.sharedClamp);
-    var camY = clamp(0.35 * swayY + 0.5 * parMotion.y + parFollow.y, -PAR.sharedClamp, PAR.sharedClamp);
-    parFar.x = camX + 0.25 * shx;
-    parFar.y = camY + 0.25 * shy;
-    parMid.x = 0.5 * swayX + 0.75 * parMotion.x + 0.5 * parFollow.x + 0.5 * shx;
-    parMid.y = 0.5 * swayY + 0.75 * parMotion.y + 0.5 * parFollow.y + 0.5 * shy;
-    parLive.x = camX + shx;
-    parLive.y = camY + shy;
-    parGlass.x = swayX + parMotion.x;
-    parGlass.y = swayY + parMotion.y;
+    var baseX = parMotion.x, baseY = parFollow.y + parMotion.y;
+    parDeep.x = PAR.deepRate * baseX;
+    parDeep.y = PAR.deepRate * baseY;
+    parSub.x = PAR.subRate * baseX;
+    parSub.y = PAR.subRate * baseY;
+    parPlay.x = clamp(baseX, -PAR.playClamp, PAR.playClamp);
+    parPlay.y = clamp(baseY, -PAR.playClamp, PAR.playClamp);
+    parShadow.x = PAR.shadowRate * baseX;
+    parShadow.y = PAR.shadowRate * baseY;
+    parUpper.x = PAR.upperRate * baseX;
+    parUpper.y = PAR.upperRate * baseY;
     // The page background behind the cabinet is the farthest layer:
     // it barely moves with tilt (its own CSS drift does the rest).
     if (bgFxEl) bgFxEl.style.transform = 'translate(' + (parMotion.x * 0.15).toFixed(1) + 'px,' + (parMotion.y * 0.15).toFixed(1) + 'px)';
 
-    // FAR layer: board art, drawn oversized (margin > max far offset).
+    // DEEP plane: nebula + starfield, pre-rendered oversized, behind
+    // everything. It reads at the table edges, where the art has
+    // shifted away from it.
+    if (deepCanvas) {
+      ctx.drawImage(deepCanvas, -PAR.planeMargin + parDeep.x, -PAR.planeMargin + parDeep.y,
+        W + PAR.planeMargin * 2, H + PAR.planeMargin * 2);
+    }
+    // PLAYFIELD anchor: board art at 1:1 with the camera (+ a quarter
+    // of the transient shake), clamped inside its 32px oversize margin.
     ctx.save();
-    ctx.translate(parFar.x, parFar.y);
+    ctx.translate(clamp(parPlay.x + 0.25 * shx, -PAR.playClamp, PAR.playClamp),
+      clamp(parPlay.y + 0.25 * shy, -PAR.playClamp, PAR.playClamp));
     if (bgReady) {
-      ctx.drawImage(bgCanvas, -PAR.farMargin, -PAR.farMargin, W + PAR.farMargin * 2, H + PAR.farMargin * 2);
+      ctx.drawImage(bgCanvas, -PAR.artMargin, -PAR.artMargin, W + PAR.artMargin * 2, H + PAR.artMargin * 2);
     } else {
       ctx.fillStyle = '#050510';
-      ctx.fillRect(-PAR.farMargin, -PAR.farMargin, W + PAR.farMargin * 2, H + PAR.farMargin * 2);
+      ctx.fillRect(-PAR.artMargin, -PAR.artMargin, W + PAR.artMargin * 2, H + PAR.artMargin * 2);
     }
     ctx.restore();
-    // MID layer: the starfield, now permanent (was fallback-only).
-    // Free-floating dots, so they can run at a faster rate than the art.
-    // Wrapped over an extended field so the offset never exposes an edge.
-    stars.forEach(function (s) {
-      var tw = 0.45 + 0.55 * Math.sin(sim.time * s.sp + s.ph);
-      ctx.globalAlpha = tw * 0.85;
-      ctx.fillStyle = s.c;
-      ctx.fillRect(wrapPar(s.x + parMid.x, -64, W + 64), wrapPar(s.y + parMid.y, -64, H + 64), s.r, s.r);
-    });
-    ctx.globalAlpha = 1;
-    // LIVE layer: the table itself, at full shake.
-    ctx.translate(parLive.x, parLive.y);
+    // DEEP showing through the black-hole vortex: the deep canvas again,
+    // clipped to the hole ellipse, so the vortex looks into deep space.
+    if (deepCanvas) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.ellipse(BLACK_HOLE.x, BLACK_HOLE.y, BLACK_HOLE.rx, BLACK_HOLE.ry, BLACK_HOLE.tilt, 0, Math.PI * 2);
+      ctx.clip();
+      ctx.drawImage(deepCanvas, -PAR.planeMargin + parDeep.x, -PAR.planeMargin + parDeep.y,
+        W + PAR.planeMargin * 2, H + PAR.planeMargin * 2);
+      ctx.restore();
+    }
+    // SUB-PLAYFIELD plane: circuit traces, gears, recessed panels —
+    // pre-rendered, mostly transparent, so it reads only where it peeks
+    // (table edges, ramp mouths, the hole) under the glass.
+    if (subCanvas) {
+      ctx.drawImage(subCanvas, -PAR.planeMargin + parSub.x, -PAR.planeMargin + parSub.y,
+        W + PAR.planeMargin * 2, H + PAR.planeMargin * 2);
+    }
+    // LIVE layer = the playfield anchor: the table itself rides 1:1
+    // with the camera (plus the full transient shake). Physics objects
+    // are never given their own parallax — the ball can never separate
+    // from its bumpers, flippers or slingshots.
+    ctx.translate(parPlay.x + shx, parPlay.y + shy);
 
     // SCOREBREAK gold table glow: a gold tint over the whole playfield
     // while the 15s overdrive runs.
@@ -6135,20 +6356,30 @@ if (isBrowser) (function () {
     }
 
     ctx.restore();
-    // GLASS layer (nearest): scanlines + vignette ride the tilt at a
-    // small rate, drawn in screen space over the restored canvas. The
-    // glass never shakes — it is fixed to the cabinet; the table shakes
-    // under it.
+    // GLASS plane (nearest, inverse, fastest): scanlines + vignette
+    // ride the upper offset in screen space over the restored canvas.
+    // The glass never shakes — it is fixed to the cabinet; the table
+    // shakes under it.
     ctx.save();
-    ctx.translate(parMotion.x * 0.4, parMotion.y * 0.4);
+    ctx.translate(parUpper.x, parUpper.y);
     ctx.fillStyle = scanPat;
-    ctx.fillRect(-40, -40, W + 80, H + 80);
+    ctx.fillRect(-60, -60, W + 120, H + 120);
     var vg = ctx.createRadialGradient(W / 2, H / 2, H * 0.35, W / 2, H / 2, H * 0.75);
     vg.addColorStop(0, 'rgba(0,0,0,0)');
     vg.addColorStop(1, 'rgba(0,0,0,0.45)');
     ctx.fillStyle = vg;
-    ctx.fillRect(-40, -40, W + 80, H + 80);
+    ctx.fillRect(-60, -60, W + 120, H + 120);
     ctx.restore();
+    // UPPER HABRAILS plane: glowing wire arcs + glass scratches, with
+    // their fake drop shadow just beneath at 0.85x the ramp rate.
+    if (shadowCanvas) {
+      ctx.drawImage(shadowCanvas, -PAR.planeMargin + parShadow.x, -PAR.planeMargin + parShadow.y,
+        W + PAR.planeMargin * 2, H + PAR.planeMargin * 2);
+    }
+    if (upperCanvas) {
+      ctx.drawImage(upperCanvas, -PAR.planeMargin + parUpper.x, -PAR.planeMargin + parUpper.y,
+        W + PAR.planeMargin * 2, H + PAR.planeMargin * 2);
+    }
     // glass glare sweeps over everything, in screen space
     drawGlare();
   }
@@ -6337,15 +6568,19 @@ if (isBrowser) (function () {
     tourney: function () { return tourney; },
     parallax: function () {
       return {
-        far: { x: parFar.x, y: parFar.y },
-        mid: { x: parMid.x, y: parMid.y },
-        live: { x: parLive.x, y: parLive.y },
-        glass: { x: parGlass.x, y: parGlass.y },
-        tilt: { x: parMotion.x, y: parMotion.y, active: parMotion.active },
-        sway: { x: parSway.x, y: parSway.y },
-        follow: { x: parFollow.x, y: parFollow.y }
+        deep: { x: parDeep.x, y: parDeep.y },
+        sub: { x: parSub.x, y: parSub.y },
+        play: { x: parPlay.x, y: parPlay.y },
+        live: { x: parPlay.x, y: parPlay.y },
+        shadow: { x: parShadow.x, y: parShadow.y },
+        upper: { x: parUpper.x, y: parUpper.y },
+        glass: { x: parUpper.x, y: parUpper.y },
+        tilt: { x: parMotion.x, y: parMotion.y, active: parMotion.active, enabled: tiltEnabled },
+        follow: { x: parFollow.x, y: parFollow.y },
+        camera: { x: 0, y: parFollow.y }
       };
-    }
+    },
+    setTiltEnabled: setTiltEnabled
   };
 })();
 
