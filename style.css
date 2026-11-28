@@ -506,7 +506,7 @@ body.touch .kb-hint { display: none; }
    a slow scan line sweeping down + vignette. Fixed behind the cabinet. */
 #bg-fx {
   position: fixed;
-  inset: 0;
+  inset: -8px;
   z-index: 0;
   pointer-events: none;
   overflow: hidden;

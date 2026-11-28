@@ -4164,6 +4164,7 @@ if (isBrowser) (function () {
   });
 
   function startRound(tag) {
+    recenterMotion(); // hold the phone as you play: tilt neutral resets here
     var champ = loadChampion();
     currentTag = tag || 'YOU';
     sim = createSim();
@@ -4625,6 +4626,82 @@ if (isBrowser) (function () {
     ctx.restore();
   }
 
+  /* ------------------------------ parallax (look-through-glass) --------- */
+  /* The glass sits ~6 inches above the board. Far = board art (least),
+     mid = starfield, live = the table itself, glass = the glare on top
+     (most). One shared sway/tilt/follow vector, per-layer rates, so the
+     separation between layers reads constantly — a person watching for
+     two seconds must see the layers move.
+     The live layer rides WITH the art on sway/tilt/follow (same plane,
+     same offset): the art heads are static, so any steady offset
+     between the live rings and the faces they belong to would detach
+     them — the codebase caps that at ±10-12px for bumper glides. The
+     differential lives in the stars (mid) and the glass (near), plus
+     the full 1x shake on the live layer, which is transient. */
+  var PAR = {
+    swayAmp: 48, swayXPeriod: 10, swayYPeriod: 13,
+    tiltScale: 1.2, tiltMaxDeg: 30,
+    followAmp: 10, followLerp: 0.06,
+    sharedClamp: 20, farMargin: 32
+  };
+  var parFollow = { x: 0, y: 0 };
+  var parMotion = { x: 0, y: 0, tx: 0, ty: 0, active: false, seen: false,
+    nGamma: 0, nBeta: 0, lastGamma: 0, lastBeta: 0 };
+  var parFar = { x: 0, y: 0 }, parMid = { x: 0, y: 0 },
+      parLive = { x: 0, y: 0 }, parGlass = { x: 0, y: 0 },
+      parSway = { x: 0, y: 0 };
+  var bgFxEl = document.getElementById('bg-fx');
+  function wrapPar(v, lo, hi) {
+    var r = hi - lo;
+    return ((((v - lo) % r) + r) % r) + lo;
+  }
+  function onDeviceOrientation(e) {
+    if (e.gamma == null || e.beta == null) return;
+    parMotion.lastGamma = e.gamma; parMotion.lastBeta = e.beta;
+    if (!parMotion.seen) {
+      parMotion.seen = true;
+      parMotion.nGamma = e.gamma; parMotion.nBeta = e.beta;
+      parMotion.active = true;
+    }
+    // Tilt the device right -> the view shifts left, as if looking
+    // through a window you are rotating. Near layers shift most.
+    var dg = clamp(e.gamma - parMotion.nGamma, -PAR.tiltMaxDeg, PAR.tiltMaxDeg);
+    var db = clamp(e.beta - parMotion.nBeta, -PAR.tiltMaxDeg, PAR.tiltMaxDeg);
+    parMotion.tx = -dg * PAR.tiltScale;
+    parMotion.ty = -db * PAR.tiltScale;
+  }
+  function recenterMotion() {
+    if (parMotion.seen) {
+      parMotion.nGamma = parMotion.lastGamma;
+      parMotion.nBeta = parMotion.lastBeta;
+      parMotion.tx = 0; parMotion.ty = 0;
+      parMotion.x = 0; parMotion.y = 0;
+    }
+  }
+  // Always listen: on Android/desktop the sensor just works, no prompt.
+  // Some browsers (iOS Safari, newer Chrome) gate orientation behind a
+  // permission gesture — requestPermission exists there. If no event
+  // has arrived a few seconds after load, offer a one-tap enable in
+  // the menu; the listener above is already in place, so granting it
+  // just lets the events flow. No sensor at all -> drift fallback.
+  window.addEventListener('deviceorientation', onDeviceOrientation);
+  if (typeof DeviceOrientationEvent !== 'undefined' &&
+      typeof DeviceOrientationEvent.requestPermission === 'function') {
+    setTimeout(function () {
+      if (!parMotion.seen) {
+        var motionBtn = document.getElementById('btn-motion');
+        if (motionBtn) {
+          motionBtn.classList.remove('hidden');
+          motionBtn.addEventListener('click', function () {
+            DeviceOrientationEvent.requestPermission().then(function (state) {
+              if (state === 'granted') motionBtn.classList.add('hidden');
+            }).catch(function () { /* stay on the drift fallback */ });
+          });
+        }
+      }
+    }, 4000);
+  }
+
   /* Cached gradients (built once — the frame loop never allocates). */
   var atmoGrad = null, glareGrad = null;
   function depthGradients() {
@@ -4646,7 +4723,8 @@ if (isBrowser) (function () {
     var p = (sim.time % 8) / 8;
     var gx = -260 + p * (W + 520);
     ctx.save();
-    ctx.translate(gx, 0);
+    // the glare is the nearest thing on the glass: full glass offset
+    ctx.translate(gx + parGlass.x, parGlass.y);
     ctx.rotate(0.28);
     ctx.fillStyle = glareGrad;
     ctx.fillRect(-55, -200, 110, 1200);
@@ -4666,29 +4744,68 @@ if (isBrowser) (function () {
       var mAmp = 14 * (1 - msElapsed / 0.8);
       shx += (Math.random() - 0.5) * mAmp; shy += (Math.random() - 0.5) * mAmp;
     }
-    // Parallax: the far layer (background art) moves at 0.35x the shake
-    // plus a slow ±1.5px drift, so the table sits INSIDE space instead of
-    // on top of a flat picture. Drawn oversized so the offset never
-    // exposes an edge. The live layer moves at full shake.
-    var driftX = Math.sin(sim.time * 0.25) * 1.5, driftY = Math.cos(sim.time * 0.2) * 1.5;
+    // Parallax: one shared camera vector (sway + tilt + ball follow),
+    // per-layer rates. The sway is a continuous slow drift, always
+    // moving — sim.time runs in attract mode too, so the menu drifts.
+    // Tilt comes from the device sensor, lerped so it glides, never
+    // snaps. Follow tracks the live ball (the ghost ball in attract).
+    var swayX = Math.sin(sim.time * (Math.PI * 2 / PAR.swayXPeriod)) * PAR.swayAmp;
+    var swayY = Math.cos(sim.time * (Math.PI * 2 / PAR.swayYPeriod)) * PAR.swayAmp;
+    parSway.x = swayX; parSway.y = swayY;
+    parMotion.x += (parMotion.tx - parMotion.x) * 0.08;
+    parMotion.y += (parMotion.ty - parMotion.y) * 0.08;
+    var folTX = 0, folTY = 0, nLive = 0, sumX = 0, sumY = 0;
+    allBalls(sim).forEach(function (b) {
+      if (b.live) { sumX += b.x; sumY += b.y; nLive++; }
+    });
+    if (nLive > 0) {
+      folTX = ((sumX / nLive) - W / 2) / (W / 2) * PAR.followAmp;
+      folTY = ((sumY / nLive) - H / 2) / (H / 2) * PAR.followAmp;
+    }
+    parFollow.x += (folTX - parFollow.x) * PAR.followLerp;
+    parFollow.y += (folTY - parFollow.y) * PAR.followLerp;
+    // Shared camera (far + live ride it together): sway + tilt + follow,
+    // clamped so the table never slides far enough to expose an edge.
+    // Sway rate 0.35 (not 0.25): at 0.25 the art's 2s frame-pair delta
+    // landed at ~8px once the ball-follow noise worked against it; 0.35
+    // keeps it double digits. Live still rides WITH the art, so the
+    // bumper-ring anchoring is unchanged.
+    var camX = clamp(0.35 * swayX + 0.5 * parMotion.x + parFollow.x, -PAR.sharedClamp, PAR.sharedClamp);
+    var camY = clamp(0.35 * swayY + 0.5 * parMotion.y + parFollow.y, -PAR.sharedClamp, PAR.sharedClamp);
+    parFar.x = camX + 0.25 * shx;
+    parFar.y = camY + 0.25 * shy;
+    parMid.x = 0.5 * swayX + 0.75 * parMotion.x + 0.5 * parFollow.x + 0.5 * shx;
+    parMid.y = 0.5 * swayY + 0.75 * parMotion.y + 0.5 * parFollow.y + 0.5 * shy;
+    parLive.x = camX + shx;
+    parLive.y = camY + shy;
+    parGlass.x = swayX + parMotion.x;
+    parGlass.y = swayY + parMotion.y;
+    // The page background behind the cabinet is the farthest layer:
+    // it barely moves with tilt (its own CSS drift does the rest).
+    if (bgFxEl) bgFxEl.style.transform = 'translate(' + (parMotion.x * 0.15).toFixed(1) + 'px,' + (parMotion.y * 0.15).toFixed(1) + 'px)';
+
+    // FAR layer: board art, drawn oversized (margin > max far offset).
     ctx.save();
-    ctx.translate(shx * 0.35 + driftX, shy * 0.35 + driftY);
+    ctx.translate(parFar.x, parFar.y);
     if (bgReady) {
-      ctx.drawImage(bgCanvas, -8, -8, W + 16, H + 16);
+      ctx.drawImage(bgCanvas, -PAR.farMargin, -PAR.farMargin, W + PAR.farMargin * 2, H + PAR.farMargin * 2);
     } else {
-      // loading fallback: plain starfield until the art arrives
       ctx.fillStyle = '#050510';
-      ctx.fillRect(-8, -8, W + 16, H + 16);
-      stars.forEach(function (s) {
-        var tw = 0.45 + 0.55 * Math.sin(sim.time * s.sp + s.ph);
-        ctx.globalAlpha = tw;
-        ctx.fillStyle = s.c;
-        ctx.fillRect(s.x, s.y, s.r, s.r);
-      });
-      ctx.globalAlpha = 1;
+      ctx.fillRect(-PAR.farMargin, -PAR.farMargin, W + PAR.farMargin * 2, H + PAR.farMargin * 2);
     }
     ctx.restore();
-    ctx.translate(shx, shy);
+    // MID layer: the starfield, now permanent (was fallback-only).
+    // Free-floating dots, so they can run at a faster rate than the art.
+    // Wrapped over an extended field so the offset never exposes an edge.
+    stars.forEach(function (s) {
+      var tw = 0.45 + 0.55 * Math.sin(sim.time * s.sp + s.ph);
+      ctx.globalAlpha = tw * 0.85;
+      ctx.fillStyle = s.c;
+      ctx.fillRect(wrapPar(s.x + parMid.x, -64, W + 64), wrapPar(s.y + parMid.y, -64, H + 64), s.r, s.r);
+    });
+    ctx.globalAlpha = 1;
+    // LIVE layer: the table itself, at full shake.
+    ctx.translate(parLive.x, parLive.y);
 
     // SCOREBREAK gold table glow: a gold tint over the whole playfield
     // while the 15s overdrive runs.
@@ -5170,14 +5287,20 @@ if (isBrowser) (function () {
       ctx.fillRect(60, 52, (W - 120) * frac, 6);
     }
 
-    // scanlines (CRT vibe) + vignette
+    ctx.restore();
+    // GLASS layer (nearest): scanlines + vignette ride the tilt at a
+    // small rate, drawn in screen space over the restored canvas. The
+    // glass never shakes — it is fixed to the cabinet; the table shakes
+    // under it.
+    ctx.save();
+    ctx.translate(parMotion.x * 0.4, parMotion.y * 0.4);
     ctx.fillStyle = scanPat;
-    ctx.fillRect(0, 0, W, H);
+    ctx.fillRect(-40, -40, W + 80, H + 80);
     var vg = ctx.createRadialGradient(W / 2, H / 2, H * 0.35, W / 2, H / 2, H * 0.75);
     vg.addColorStop(0, 'rgba(0,0,0,0)');
     vg.addColorStop(1, 'rgba(0,0,0,0.45)');
     ctx.fillStyle = vg;
-    ctx.fillRect(0, 0, W, H);
+    ctx.fillRect(-40, -40, W + 80, H + 80);
     ctx.restore();
     // glass glare sweeps over everything, in screen space
     drawGlare();
@@ -5364,6 +5487,17 @@ if (isBrowser) (function () {
     nudge: function () { return playerNudge(sim); },
     startRound: startRound,
     startTournamentRound: function (tag) { tourney = null; startRound(tag || 'YOU'); },
-    tourney: function () { return tourney; }
+    tourney: function () { return tourney; },
+    parallax: function () {
+      return {
+        far: { x: parFar.x, y: parFar.y },
+        mid: { x: parMid.x, y: parMid.y },
+        live: { x: parLive.x, y: parLive.y },
+        glass: { x: parGlass.x, y: parGlass.y },
+        tilt: { x: parMotion.x, y: parMotion.y, active: parMotion.active },
+        sway: { x: parSway.x, y: parSway.y },
+        follow: { x: parFollow.x, y: parFollow.y }
+      };
+    }
   };
 })();
