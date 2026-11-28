@@ -21,6 +21,8 @@
 
   <div id="challenge-banner" class="hidden"></div>
 
+  <div id="trophy-toast" class="hidden" aria-live="polite"></div>
+
   <div id="hud">
     <div class="hud-cell"><span class="hud-label">SCORE</span><span id="hud-score" class="hud-value">0</span></div>
     <div class="hud-cell"><span class="hud-label">TIME</span><span id="hud-time" class="hud-value">60s</span></div>
@@ -51,6 +53,10 @@
       <div class="scores">
         <h2>TOP PILOTS</h2>
         <ol id="menu-scores"></ol>
+      </div>
+      <div class="trophy-case">
+        <h2>TROPHY CASE</h2>
+        <div id="trophy-case"></div>
       </div>
     </div>
 
@@ -88,6 +94,7 @@
       <p id="over-champion" class="champion-line hidden"></p>
       <p id="over-challenge" class="challenge-line hidden"></p>
       <div id="over-stats" class="mission-stats"></div>
+      <div id="over-trophies" class="new-trophies hidden"></div>
       <p id="over-rank" class="howto"></p>
       <canvas id="qr-canvas" width="168" height="168"></canvas>
       <div class="scores">

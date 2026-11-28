@@ -3564,6 +3564,10 @@ if (isBrowser) (function () {
   var menuChallenge = document.getElementById('menu-challenge');
   var menuMascot = document.getElementById('menu-mascot');
   var overMascot = document.getElementById('over-mascot');
+  var trophyCaseEl = document.getElementById('trophy-case');
+  var trophyToastEl = document.getElementById('trophy-toast');
+  var overTrophiesEl = document.getElementById('over-trophies');
+  var cabinetEl = document.getElementById('cabinet');
   /* Mascot images: data URI in the single-file build, asset path in the
      dev shell. Same pattern as the table background. */
   var mascotHappySrc = (typeof window !== 'undefined' && window.SKYPIN_MASCOT_HAPPY) || 'assets/mascot-happy.webp';
@@ -3832,9 +3836,9 @@ if (isBrowser) (function () {
       return Array.isArray(arr) ? arr : [];
     } catch (e) { return []; }
   }
-  function saveScore(score) {
+  function saveScore(score, trophies) {
     var arr = loadScores();
-    arr.push({ score: score, date: new Date().toISOString().slice(0, 10) });
+    arr.push({ score: score, date: new Date().toISOString().slice(0, 10), trophies: trophies || [] });
     arr.sort(function (a, b) { return b.score - a.score; });
     arr = arr.slice(0, 5);
     try { localStorage.setItem(LS_KEY, JSON.stringify(arr)); } catch (e) {}
@@ -3844,8 +3848,120 @@ if (isBrowser) (function () {
     if (!el) return;
     if (!arr.length) { el.innerHTML = '<li>NO PILOTS YET — BE THE FIRST</li>'; return; }
     el.innerHTML = arr.map(function (s, i) {
-      return '<li><span>' + (i + 1) + '. ' + s.score.toLocaleString() + '</span><span>' + s.date + '</span></li>';
+      // Rank medal by position, plus the feat trophies that round earned
+      // (stored on the entry) — every row carries its holder's trophies.
+      var badges = '<span class="row-badges">' + trophyIcon(rankMedalFor(i + 1));
+      (s.trophies || []).forEach(function (id) { badges += trophyIcon(id); });
+      badges += '</span>';
+      return '<li><span>' + (i + 1) + '. ' + s.score.toLocaleString() + badges + '</span><span>' + s.date + '</span></li>';
     }).join('');
+  }
+
+  /* ------------------------------ trophies -------------------------------- */
+  /* Trophies: earned for real feats, persisted on the same device as the
+     leaderboard (localStorage), shown in the menu trophy case, as badges
+     on leaderboard rows, and on the Mission Card when newly earned.
+     Names use the concept doc's own words and live in DOM chrome only —
+     never printed on the table art. No gameplay perks, ever. */
+  var TROPHY_KEY = 'galaxyBoardTrophies';
+  var TROPHIES = [
+    { id: 'crownbreaker', name: 'CROWNBREAKER', feat: 'Trigger a SCOREBREAK', icon: 'crown' },
+    { id: 'mothership', name: 'MOTHERSHIP KILLER', feat: 'Destroy the mothership (+5,000)', icon: 'saucer' },
+    { id: 'eventhorizon', name: 'EVENT HORIZON', feat: 'Trigger the black hole event', icon: 'ring' },
+    { id: 'slimetime', name: 'SLIME TIME', feat: '3 splats in one round', icon: 'drop' },
+    { id: 'triplethreat', name: 'TRIPLE THREAT', feat: 'Multiball — 3 ships live', icon: 'triple' },
+    { id: 'fivefigure', name: 'FIVE-FIGURE PILOT', feat: 'Score 10,000+ in a round', icon: 'burst' },
+    { id: 'tourney', name: 'TOURNAMENT CHAMPION', feat: 'Win a tournament', icon: 'cup' },
+    { id: 'gold', name: 'GOLD PILOT', feat: 'Rank #1 on the leaderboard', icon: 'medal-gold', num: '1' },
+    { id: 'silver', name: 'SILVER PILOT', feat: 'Rank in the top 3', icon: 'medal-silver', num: '2' },
+    { id: 'bronze', name: 'BRONZE PILOT', feat: 'Make the leaderboard', icon: 'medal-bronze', num: '3' }
+  ];
+  function trophyDef(id) {
+    for (var i = 0; i < TROPHIES.length; i++) if (TROPHIES[i].id === id) return TROPHIES[i];
+    return null;
+  }
+  function rankMedalFor(rank) { return rank === 1 ? 'gold' : (rank <= 3 ? 'silver' : 'bronze'); }
+  /* One trophy icon span (pure CSS shape). Medals carry their rank number. */
+  function trophyIcon(id) {
+    var d = trophyDef(id);
+    if (!d) return '';
+    return '<span class="t-icon ' + d.icon + '" title="' + d.name + '">' + (d.num || '') + '</span>';
+  }
+  var earnedTrophies = {};
+  var roundTrophies = []; // trophies earned this round (reset per round)
+  function loadTrophies() {
+    try {
+      var raw = localStorage.getItem(TROPHY_KEY);
+      var arr = raw ? JSON.parse(raw) : [];
+      earnedTrophies = {};
+      if (Array.isArray(arr)) arr.forEach(function (id) { earnedTrophies[id] = true; });
+    } catch (e) { earnedTrophies = {}; }
+  }
+  function saveTrophies() {
+    try { localStorage.setItem(TROPHY_KEY, JSON.stringify(Object.keys(earnedTrophies))); } catch (e) {}
+  }
+  var trophyToastTimer = null;
+  function showTrophyToast(id) {
+    if (!trophyToastEl) return;
+    var d = trophyDef(id);
+    if (!d) return;
+    trophyToastEl.innerHTML = trophyIcon(id) + '<span>NEW TROPHY — ' + d.name + '</span><span class="t-feat">' + d.feat + '</span>';
+    trophyToastEl.classList.remove('hidden');
+    if (trophyToastTimer) clearTimeout(trophyToastTimer);
+    trophyToastTimer = setTimeout(function () { trophyToastEl.classList.add('hidden'); }, 3000);
+  }
+  /* Award a trophy (idempotent). Returns true when newly earned. */
+  function awardTrophy(id) {
+    if (earnedTrophies[id]) return false;
+    earnedTrophies[id] = true;
+    if (roundTrophies.indexOf(id) < 0) roundTrophies.push(id);
+    saveTrophies();
+    showTrophyToast(id);
+    renderTrophyCase();
+    updateChampionLine();
+    return true;
+  }
+  function renderTrophyCase() {
+    if (!trophyCaseEl) return;
+    trophyCaseEl.innerHTML = TROPHIES.map(function (t) {
+      var earned = !!earnedTrophies[t.id];
+      return '<div class="trophy ' + (earned ? 'earned' : 'locked') + '">' +
+        trophyIcon(t.id) +
+        '<span class="t-name">' + t.name + '</span>' +
+        '<span class="t-feat">' + t.feat + '</span></div>';
+    }).join('');
+  }
+  /* Per-frame trophy check (browser layer only, read-only on the sim):
+     awards the feat trophies the moment their condition is true. */
+  function checkTrophies() {
+    if (!sim || sim.state !== 'playing') return;
+    if (sim.scorebreakDone) awardTrophy('crownbreaker');
+    if (sim.stats.mothership > 0) awardTrophy('mothership');
+    if (sim.holeEventT > 0 || allBalls(sim).some(function (b) { return b.live && b.swallowed > 0; })) awardTrophy('eventhorizon');
+    if (sim.slimeTime > 0) awardTrophy('slimetime');
+    if (sim.stats.multiball > 0) awardTrophy('triplethreat');
+    if (sim.score >= 10000) awardTrophy('fivefigure');
+  }
+  /* Rank (1-based) a score would take on the saved board, or -1 if it
+     would not make the top 5. */
+  function rankOf(arr, score) {
+    var rank = 1;
+    for (var i = 0; i < arr.length; i++) if (arr[i].score > score) rank++;
+    return rank <= 5 ? rank : -1;
+  }
+  /* Save a score with its rank medals awarded (case + toast) and the
+     round's feat trophies stored on the entry for its leaderboard row.
+     Rank medals stay out of the stored list (the row shows its medal by
+     position). Returns { arr, rank }. */
+  function saveScoreWithRank(score) {
+    var pre = loadScores();
+    var rank = rankOf(pre, score);
+    var feat = roundTrophies.slice();
+    if (rank === 1) awardTrophy('gold');
+    else if (rank >= 2 && rank <= 3) awardTrophy('silver');
+    else if (rank >= 4 && rank <= 5) awardTrophy('bronze');
+    var arr = saveScore(score, feat);
+    return { arr: arr, rank: rank };
   }
 
   /* ------------------------------ champion + tournaments ------------------ */
@@ -3888,7 +4004,7 @@ if (isBrowser) (function () {
     if (!menuChampion) return;
     var champ = loadChampion();
     if (champ) {
-      menuChampion.textContent = 'CHAMPION: ' + champ.tag + ' — ' + champ.score.toLocaleString();
+      menuChampion.innerHTML = trophyIcon('gold') + 'CHAMPION: ' + champ.tag + ' — ' + champ.score.toLocaleString();
       menuChampion.classList.remove('hidden');
     } else {
       menuChampion.classList.add('hidden');
@@ -4008,11 +4124,20 @@ if (isBrowser) (function () {
   function syncNudgeButton() {
     if (nudgeBtn) nudgeBtn.classList.toggle('cooling', sim.nudgeCooldown > 0);
   }
+  /* Cabinet tilt (render only): the whole machine rocks 1-2 degrees when
+     the player nudges, like a real table. Class removed/re-added to
+     restart the animation. */
+  function tiltCabinet() {
+    if (!cabinetEl) return;
+    cabinetEl.classList.remove('tilt');
+    void cabinetEl.offsetWidth;
+    cabinetEl.classList.add('tilt');
+  }
   if (nudgeBtn) {
     nudgeBtn.addEventListener('pointerdown', function (e) {
       e.preventDefault();
       audio();
-      playerNudge(sim);
+      if (playerNudge(sim)) tiltCabinet();
       nudgeBtn.classList.add('down');
       syncNudgeButton();
     });
@@ -4024,7 +4149,7 @@ if (isBrowser) (function () {
 
   document.addEventListener('keydown', function (e) {
     if (e.code === 'KeyM') { audio(); toggleMute(); e.preventDefault(); return; }
-    if (e.code === 'KeyN') { audio(); playerNudge(sim); syncNudgeButton(); e.preventDefault(); return; }
+    if (e.code === 'KeyN') { audio(); if (playerNudge(sim)) tiltCabinet(); syncNudgeButton(); e.preventDefault(); return; }
     if (e.code === 'ArrowLeft' || e.code === 'KeyA' || e.code === 'KeyZ') { inputs.left = true; e.preventDefault(); }
     if (e.code === 'ArrowRight' || e.code === 'KeyD') { inputs.right = true; e.preventDefault(); }
     if (e.code === 'Enter' || e.code === 'Space') {
@@ -4042,6 +4167,7 @@ if (isBrowser) (function () {
     var champ = loadChampion();
     currentTag = tag || 'YOU';
     sim = createSim();
+    roundTrophies = []; // fresh trophy hunt for the new round
     sim.state = 'playing';
     if (champ) {
       sim.championScore = champ.score;
@@ -4215,6 +4341,7 @@ if (isBrowser) (function () {
     var format = tourney.format;
     tourney = null;
     if (win) {
+      awardTrophy('tourney');
       saveChampion({ score: win.score, tag: win.tag });
       saveTourneyWinner(win.tag, win.score, format);
       showMissionCard(win.score, win.tag, { alreadySaved: true, skipChampion: true, gold: true, crowned: true });
@@ -4498,19 +4625,60 @@ if (isBrowser) (function () {
     ctx.restore();
   }
 
+  /* Cached gradients (built once — the frame loop never allocates). */
+  var atmoGrad = null, glareGrad = null;
+  function depthGradients() {
+    if (!atmoGrad) {
+      atmoGrad = ctx.createLinearGradient(0, 0, 0, H);
+      atmoGrad.addColorStop(0, 'rgba(8,8,36,0.20)');
+      atmoGrad.addColorStop(0.4, 'rgba(8,8,36,0)');
+      atmoGrad.addColorStop(1, 'rgba(0,240,255,0.05)');
+      glareGrad = ctx.createLinearGradient(0, 0, 110, 0);
+      glareGrad.addColorStop(0, 'rgba(255,255,255,0)');
+      glareGrad.addColorStop(0.5, 'rgba(255,255,255,0.06)');
+      glareGrad.addColorStop(1, 'rgba(255,255,255,0)');
+    }
+  }
+  /* Glass glare: a slow diagonal shine sweeping the table every 8s,
+     drawn in screen space (unshaken — it sits on the glass above). */
+  function drawGlare() {
+    depthGradients();
+    var p = (sim.time % 8) / 8;
+    var gx = -260 + p * (W + 520);
+    ctx.save();
+    ctx.translate(gx, 0);
+    ctx.rotate(0.28);
+    ctx.fillStyle = glareGrad;
+    ctx.fillRect(-55, -200, 110, 1200);
+    ctx.restore();
+  }
+
   /* ------------------------------ table rendering ------------------------- */
   function drawTable() {
     ctx.save();
-    // screen shake while the black-hole event opens
-    if (sim.holeShake > 0) ctx.translate((Math.random() - 0.5) * 8, (Math.random() - 0.5) * 8);
-    // impact shake on big hits (SCOREBREAK, multiball, mothership kill)
-    if (sim.juiceShake > 0) ctx.translate((Math.random() - 0.5) * 10, (Math.random() - 0.5) * 10);
+    // Combined shake (render only): black-hole event + big-hit impact +
+    // the mothership's entrance slam (first 0.8s of SCOREBREAK).
+    var shx = 0, shy = 0;
+    if (sim.holeShake > 0) { shx += (Math.random() - 0.5) * 8; shy += (Math.random() - 0.5) * 8; }
+    if (sim.juiceShake > 0) { shx += (Math.random() - 0.5) * 10; shy += (Math.random() - 0.5) * 10; }
+    var msElapsed = (sim.mothershipLive && sim.scorebreakT > 0) ? (15 - sim.scorebreakT) : 99;
+    if (msElapsed < 0.8) {
+      var mAmp = 14 * (1 - msElapsed / 0.8);
+      shx += (Math.random() - 0.5) * mAmp; shy += (Math.random() - 0.5) * mAmp;
+    }
+    // Parallax: the far layer (background art) moves at 0.35x the shake
+    // plus a slow ±1.5px drift, so the table sits INSIDE space instead of
+    // on top of a flat picture. Drawn oversized so the offset never
+    // exposes an edge. The live layer moves at full shake.
+    var driftX = Math.sin(sim.time * 0.25) * 1.5, driftY = Math.cos(sim.time * 0.2) * 1.5;
+    ctx.save();
+    ctx.translate(shx * 0.35 + driftX, shy * 0.35 + driftY);
     if (bgReady) {
-      ctx.drawImage(bgCanvas, 0, 0, W, H);
+      ctx.drawImage(bgCanvas, -8, -8, W + 16, H + 16);
     } else {
       // loading fallback: plain starfield until the art arrives
       ctx.fillStyle = '#050510';
-      ctx.fillRect(0, 0, W, H);
+      ctx.fillRect(-8, -8, W + 16, H + 16);
       stars.forEach(function (s) {
         var tw = 0.45 + 0.55 * Math.sin(sim.time * s.sp + s.ph);
         ctx.globalAlpha = tw;
@@ -4519,6 +4687,8 @@ if (isBrowser) (function () {
       });
       ctx.globalAlpha = 1;
     }
+    ctx.restore();
+    ctx.translate(shx, shy);
 
     // SCOREBREAK gold table glow: a gold tint over the whole playfield
     // while the 15s overdrive runs.
@@ -4583,8 +4753,14 @@ if (isBrowser) (function () {
     });
     ctx.globalAlpha = 1;
 
-    // playfield rails (the physics boundary, drawn neon over the art)
-    sim.walls.forEach(function (w) { neonLine(w.x1, w.y1, w.x2, w.y2, '#00f0ff', 2); });
+    // playfield rails: a dark drop shadow first, then the neon line —
+    // the rails read as raised edges, not paint.
+    sim.walls.forEach(function (w) {
+      ctx.strokeStyle = 'rgba(0,0,0,0.35)';
+      ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.moveTo(w.x1 + 2, w.y1 + 3); ctx.lineTo(w.x2 + 2, w.y2 + 3); ctx.stroke();
+      neonLine(w.x1, w.y1, w.x2, w.y2, '#00f0ff', 2);
+    });
 
     // outlane kickers: glowing dots at the bottom of each outlane gap
     [[84, 598], [396, 598]].forEach(function (k) {
@@ -4635,6 +4811,10 @@ if (isBrowser) (function () {
     sim.ramps.forEach(function (r) {
       var armed = r.kind === 'mothership' && (sim.mothershipLive || sim.mothershipAvailable);
       var rampCol = armed ? '#ffe600' : '#39ff6a';
+      // drop shadow under the ramp mouth (raised rim, not paint)
+      ctx.strokeStyle = 'rgba(0,0,0,0.30)';
+      ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.arc(r.x + 3, r.y + 4, r.r, 0, Math.PI * 2); ctx.stroke();
       if (r.open) {
         blitGlow(r.x, r.y, r.r, rampCol, (r.flash > 0 || armed) ? 0.7 : 0.35);
         ctx.lineWidth = 3;
@@ -4655,20 +4835,46 @@ if (isBrowser) (function () {
       pixelText(r.label, r.x, r.y + r.r + 12, 9, r.kind === 'warp' ? '#ffe600' : '#ffffff');
     });
 
-    // The mothership itself: a gold saucer hovering over its ramp while a
-    // jackpot is armed or SCOREBREAK has it live. One clean shot ends it.
-    if (sim.mothershipLive || sim.mothershipAvailable) {
+    // The mothership: a BIG gold saucer over its ramp. It descends from
+    // above the table when SCOREBREAK opens (1.2s, drop shadow growing
+    // under it), hovers while the jackpot is armed, and hovers in
+    // attract mode so it can be SEEN without a SCOREBREAK. One clean
+    // shot through the open ramp ends it (+5,000 in SCOREBREAK).
+    var msShow = sim.mothershipLive || sim.mothershipAvailable || sim.state === 'menu';
+    if (msShow) {
       var mx = 384, my = 296;
+      // descent: first 1.2s of the 15s SCOREBREAK window (render only)
+      var msIntro = 1;
+      if (sim.mothershipLive && sim.scorebreakT > 0) msIntro = Math.min(1, (15 - sim.scorebreakT) / 1.2);
+      var msEase = 1 - Math.pow(1 - msIntro, 3);
+      var msY = my - (1 - msEase) * 340 + (sim.state === 'menu' ? Math.sin(sim.time * 1.5) * 6 : 0);
+      // drop shadow on the table below: big + faint while high, tight +
+      // dark when landed. Offset slightly left so it never hides the ramp.
+      ctx.fillStyle = 'rgba(0,0,0,' + (0.08 + 0.14 * msEase).toFixed(2) + ')';
+      ctx.beginPath(); ctx.ellipse(mx - 8, 352, 58 * (1.5 - 0.6 * msEase), 11 * (1.5 - 0.6 * msEase), 0, 0, Math.PI * 2); ctx.fill();
       var pulse = 0.6 + 0.4 * Math.sin(sim.time * 5);
-      blitGlow(mx, my, 34, '#ffe600', 0.35 + pulse * 0.3);
+      var msGlow = sim.state === 'menu' ? 0.25 : 0.35 + pulse * 0.3;
+      blitGlow(mx, msY, 56, '#ffe600', msGlow);
+      // gold beacon ring while the shot is live
+      if (sim.mothershipLive || sim.mothershipAvailable) {
+        ctx.globalAlpha = 0.5 + pulse * 0.3;
+        ctx.strokeStyle = '#ffe600';
+        ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.ellipse(mx, msY, 66, 26, 0, 0, Math.PI * 2); ctx.stroke();
+        ctx.globalAlpha = 1;
+      }
       ctx.fillStyle = '#ffe600';
-      ctx.beginPath(); ctx.ellipse(mx, my, 34, 12, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.ellipse(mx, msY, 60, 20, 0, 0, Math.PI * 2); ctx.fill();
       ctx.fillStyle = '#ff9500';
-      ctx.beginPath(); ctx.ellipse(mx, my - 4, 16, 9, 0, Math.PI, 0); ctx.fill();
+      ctx.beginPath(); ctx.ellipse(mx, msY - 7, 28, 15, 0, Math.PI, 0); ctx.fill();
       ctx.fillStyle = '#ffffff';
-      ctx.beginPath(); ctx.arc(mx - 12, my + 1, 3, 0, Math.PI * 2); ctx.fill();
-      ctx.beginPath(); ctx.arc(mx, my + 3, 3, 0, Math.PI * 2); ctx.fill();
-      ctx.beginPath(); ctx.arc(mx + 12, my + 1, 3, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(mx - 22, msY + 2, 4.5, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(mx, msY + 4, 4.5, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(mx + 22, msY + 2, 4.5, 0, Math.PI * 2); ctx.fill();
+      // top-left specular arc so the saucer reads as glossy metal
+      ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+      ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.ellipse(mx, msY, 60, 20, 0, Math.PI * 1.05, Math.PI * 1.55); ctx.stroke();
     }
 
     // bumpers: the art already draws the faces (alien, planets, orb).
@@ -4677,10 +4883,19 @@ if (isBrowser) (function () {
     var slimeOn = sim.slimeTime > 0;
     sim.bumpers.forEach(function (bm) {
       var flash = bm.flash;
+      // bevel: drop shadow under the rim + a top-left highlight arc, so
+      // the bumper reads as a raised dome, not a flat ring.
+      ctx.globalAlpha = 0.25;
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = '#000000';
+      ctx.beginPath(); ctx.arc(bm.x + 3, bm.y + 4, bm.r + 2, 0, Math.PI * 2); ctx.stroke();
       ctx.globalAlpha = 0.3;
       ctx.lineWidth = 2;
       ctx.strokeStyle = bm.color;
       ctx.beginPath(); ctx.arc(bm.x, bm.y, bm.r + 2, 0, Math.PI * 2); ctx.stroke();
+      ctx.globalAlpha = 0.35;
+      ctx.strokeStyle = '#ffffff';
+      ctx.beginPath(); ctx.arc(bm.x, bm.y, bm.r + 2, -2.6, -1.2); ctx.stroke();
       ctx.globalAlpha = 1;
       if (flash > 0) {
         blitGlow(bm.x, bm.y, bm.r, bm.color, 0.3 + flash * 0.4);
@@ -4791,6 +5006,15 @@ if (isBrowser) (function () {
       var col = fl.side === 'left' ? '#00f0ff' : '#ff2bd6';
       var px = -Math.sin(fl.angle), py = Math.cos(fl.angle);
       var wdt = 9;
+      // drop shadow under the wing (offset down-right, same shape)
+      ctx.globalAlpha = 0.35;
+      ctx.fillStyle = '#000000';
+      ctx.beginPath();
+      ctx.moveTo(fl.px + px * wdt * 1.8 + 3, fl.py + py * wdt * 1.8 + 4);
+      ctx.lineTo(tx + px * wdt * 0.7 + 3, ty + py * wdt * 0.7 + 4);
+      ctx.lineTo(tx - px * wdt * 0.7 + 3, ty - py * wdt * 0.7 + 4);
+      ctx.lineTo(fl.px - px * wdt * 1.8 + 3, fl.py - py * wdt * 1.8 + 4);
+      ctx.closePath(); ctx.fill();
       ctx.globalAlpha = 0.18;
       ctx.fillStyle = col;
       ctx.beginPath();
@@ -4826,6 +5050,15 @@ if (isBrowser) (function () {
     // highlight rings. A swallowed ball shrinks as it spirals into the hole.
     allBalls(sim).forEach(function (ball) {
       if (!ball.live) return;
+      // Drop shadow: the ship reads as floating above the table, not
+      // painted on it. Fixed down-right offset (light from top-left),
+      // slightly larger when fast. Skipped for caught/swallowed balls.
+      if (!ball.caught && ball.swallowed <= 0) {
+        var bspd = Math.sqrt(ball.vx * ball.vx + ball.vy * ball.vy);
+        var shR = BALL_R * (0.9 + Math.min(0.2, bspd / 6000));
+        ctx.fillStyle = 'rgba(0,0,0,0.30)';
+        ctx.beginPath(); ctx.ellipse(ball.x + 5, ball.y + 9, shR, shR * 0.55, 0, 0, Math.PI * 2); ctx.fill();
+      }
       var tr = ball.trail;
       for (var i = 0; i < tr.length; i++) {
         var a = (i / tr.length) * 0.5;
@@ -4873,6 +5106,12 @@ if (isBrowser) (function () {
       ctx.beginPath(); ctx.arc(ball.x, ball.y, BALL_R + 3, -2.4, -1.2); ctx.stroke();
     });
 
+    // Atmospheric perspective: the top of the table is slightly hazier
+    // and darker, the bottom crisper with a faint cool light — depth.
+    depthGradients();
+    ctx.fillStyle = atmoGrad;
+    ctx.fillRect(0, 0, W, H);
+
     // splash particles + comet-tail stars (twinkling 4-point stars)
     sim.particles.forEach(function (p) {
       var pa = clamp(p.life / p.max, 0, 1);
@@ -4905,7 +5144,9 @@ if (isBrowser) (function () {
     // Event strip: one slim pill at the top edge of the table. Only one
     // shows at a time, highest priority first — the playfield is never
     // covered by banner text.
-    if (sim.scorebreakT > 0) {
+    if (sim.mothershipLive && sim.scorebreakT > 12.5) {
+      drawEventStrip('THE MOTHERSHIP IS HERE', '#ffe600', 15 - sim.scorebreakT, 2.5);
+    } else if (sim.scorebreakT > 0) {
       drawEventStrip('SCOREBREAK ' + Math.ceil(sim.scorebreakT) + 's', '#ffe600', 15 - sim.scorebreakT, 15);
     } else if (sim.holeEventT > 0) {
       drawEventStrip('BLACK HOLE EVENT ' + Math.ceil(sim.holeEventT) + 's', '#b44dff', 10 - sim.holeEventT, 10);
@@ -4938,6 +5179,8 @@ if (isBrowser) (function () {
     ctx.fillStyle = vg;
     ctx.fillRect(0, 0, W, H);
     ctx.restore();
+    // glass glare sweeps over everything, in screen space
+    drawGlare();
   }
 
   /* ------------------------------ HUD + overlays -------------------------- */
@@ -4962,7 +5205,7 @@ if (isBrowser) (function () {
     // Mission Card only appears once the tournament is decided.
     if (tourney) {
       var sc = sim.score;
-      saveScore(sc); // every tournament round counts on the local board
+      saveScoreWithRank(sc); // every tournament round counts on the local board
       if (tourney.phase === 'finals') {
         tourney.finalScores[tourneyCurrentTag()] = sc;
         if (tourney.finalIndex < 1) {
@@ -4992,7 +5235,15 @@ if (isBrowser) (function () {
      champion score, and the QR challenge. */
   function showMissionCard(dispScore, dispTag, opts) {
     opts = opts || {};
-    var arr = opts.alreadySaved ? loadScores() : saveScore(dispScore);
+    var arr, rank = -1;
+    if (opts.alreadySaved) {
+      arr = loadScores();
+      rank = rankOf(arr, dispScore);
+    } else {
+      var saved = saveScoreWithRank(dispScore);
+      arr = saved.arr;
+      rank = saved.rank;
+    }
     var newly = false;
     if (!opts.skipChampion && dispScore > 0) {
       var champ = loadChampion();
@@ -5032,11 +5283,21 @@ if (isBrowser) (function () {
         '<br>MOTHERSHIPS ' + sim.stats.mothership +
         (sim.stats.multiball > 0 ? '<br>MULTIBALL x' + sim.stats.multiball : '');
     }
-    var rank = -1;
-    for (var i = 0; i < arr.length; i++) {
-      if (arr[i].score === dispScore) { rank = i + 1; break; }
-    }
     if (overRank) overRank.textContent = (rank > 0) ? ('RANK #' + rank + ' OF TOP 5') : 'NOT IN TOP 5';
+    // New trophies this round: the feat trophies earned in play (plus the
+    // rank medals, which awardTrophy already added to roundTrophies), and
+    // the tournament crown when this card crowns a tournament champion.
+    if (overTrophiesEl) {
+      var newList = roundTrophies.slice();
+      if (opts.crowned && earnedTrophies.tourney && newList.indexOf('tourney') < 0) newList.push('tourney');
+      if (newList.length) {
+        overTrophiesEl.innerHTML = '<span class="nt-label">NEW TROPHIES</span>' +
+          newList.map(function (id) { return trophyIcon(id); }).join('');
+        overTrophiesEl.classList.remove('hidden');
+      } else {
+        overTrophiesEl.classList.add('hidden');
+      }
+    }
     renderScores(overScores, arr);
     if (qrCanvas) {
       var qctx = qrCanvas.getContext('2d');
@@ -5067,6 +5328,7 @@ if (isBrowser) (function () {
       }
       if (sim.state === 'playing') shownGameOver = false;
     }
+    checkTrophies();
     drawTable();
     drawHUD();
     requestAnimationFrame(frame);
@@ -5086,6 +5348,8 @@ if (isBrowser) (function () {
     }
   }
 
+  loadTrophies();
+  renderTrophyCase();
   renderScores(menuScores, loadScores());
   updateChampionLine();
   renderSetupRows();

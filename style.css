@@ -283,11 +283,12 @@ body.touch .kb-hint { display: none; }
   z-index: 4;
   display: flex;
   flex-direction: column;
-  justify-content: center;
+  justify-content: safe center;
   align-items: center;
   gap: 14px;
   padding: 20px;
   background: rgba(3, 3, 16, 0.82);
+  overflow-y: auto;
 }
 
 .overlay.hidden { display: none; }
@@ -601,3 +602,110 @@ body.touch .kb-hint { display: none; }
 }
 @keyframes bob { 0%, 100% { transform: translateY(0) rotate(-1deg); } 50% { transform: translateY(-8px) rotate(1deg); } }
 #gameover-overlay.gold #qr-canvas { border-color: #ffe600; box-shadow: 0 0 20px rgba(255, 230, 0, 0.6); }
+
+/* ---- Depth + trophies + mothership spectacle (Nov 28, 2026) --------------
+   Cabinet tilt on nudge, trophy case / icons / toast, leaderboard badges.
+   Trophy icons are pure CSS shapes (clip-path / gradients) — no emoji,
+   no image assets. Board palette only. */
+
+/* Cabinet tilt: the whole machine rocks 1-2 degrees when the player
+   nudges, like a real table. The class is removed/re-added to restart. */
+#cabinet.tilt { animation: cabinetTilt 0.45s ease-out; }
+@keyframes cabinetTilt {
+  0% { transform: rotate(0deg); }
+  25% { transform: rotate(1.6deg); }
+  60% { transform: rotate(-1deg); }
+  100% { transform: rotate(0deg); }
+}
+
+/* New-trophy toast: gold strip under the HUD, shows for ~3s when a
+   trophy is earned mid-round. */
+#trophy-toast {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: bold;
+  letter-spacing: 2px;
+  color: #ffe600;
+  text-shadow: 0 0 10px #ffe600;
+  border: 2px solid #ffe600;
+  box-shadow: 0 0 14px rgba(255, 230, 0, 0.55);
+  background: #1a1400;
+  padding: 6px 10px;
+  margin-bottom: 8px;
+  clip-path: polygon(14px 0, 100% 0, 100% calc(100% - 14px), calc(100% - 14px) 100%, 0 100%, 0 14px);
+}
+#trophy-toast.hidden { display: none; }
+#trophy-toast .t-feat { font-size: 11px; color: #fff; text-shadow: none; letter-spacing: 1px; }
+
+/* Trophy case: 5-column grid on the menu, earned in full color, locked
+   greyed out with the feat named — the case itself is the checklist. */
+.trophy-case { width: 100%; max-width: 340px; }
+.trophy-case h2 {
+  font-size: 13px;
+  letter-spacing: 3px;
+  color: #ffe600;
+  margin-bottom: 6px;
+  text-shadow: 0 0 8px #ffe600;
+}
+#trophy-case {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 6px;
+}
+.trophy {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 6px 2px 5px;
+  background: #0a0a18;
+  border: 1px solid rgba(255, 230, 0, 0.4);
+}
+.trophy.locked { opacity: 0.42; border-color: rgba(136, 136, 187, 0.35); }
+.trophy.earned { box-shadow: 0 0 10px rgba(255, 230, 0, 0.28); }
+.trophy .t-name { font-size: 7px; letter-spacing: 0.5px; color: #fff; text-align: center; line-height: 1.3; }
+.trophy .t-feat { font-size: 6.5px; letter-spacing: 0.3px; color: #8888bb; text-align: center; line-height: 1.25; }
+
+/* Trophy icons: CSS shapes, 26px in the case, 14px as row badges. */
+.t-icon { display: inline-block; width: 26px; height: 26px; position: relative; flex: 0 0 auto; }
+.t-icon.crown { background: linear-gradient(180deg, #fff6a0, #ffe600 55%, #ff9500); clip-path: polygon(0 100%, 0 35%, 22% 55%, 50% 0, 78% 55%, 100% 35%, 100% 100%); }
+.t-icon.saucer { background: linear-gradient(180deg, #ffe600, #ff9500); border-radius: 50%; height: 14px; margin-top: 6px; box-shadow: 0 0 10px rgba(255, 230, 0, 0.6); }
+.t-icon.saucer::after { content: ""; position: absolute; left: 50%; top: -9px; width: 12px; height: 9px; margin-left: -6px; border-radius: 50% 50% 0 0; background: #ff9500; }
+.t-icon.ring { border: 4px solid #b44dff; border-radius: 50%; box-shadow: 0 0 10px rgba(180, 77, 255, 0.7), inset 0 0 8px rgba(180, 77, 255, 0.6); }
+.t-icon.drop { background: linear-gradient(180deg, #a8ff3e, #39ff6a); border-radius: 50% 50% 50% 0; transform: rotate(-45deg); width: 22px; height: 22px; margin-top: 2px; }
+.t-icon.triple { background: radial-gradient(circle 4px at 6px 20px, #00f0ff 98%, transparent), radial-gradient(circle 4px at 13px 7px, #00f0ff 98%, transparent), radial-gradient(circle 4px at 20px 20px, #00f0ff 98%, transparent); }
+.t-icon.burst { background: linear-gradient(180deg, #fff6a0, #ffe600 60%, #ff9500); clip-path: polygon(50% 0, 61% 35%, 98% 35%, 68% 57%, 79% 91%, 50% 70%, 21% 91%, 32% 57%, 2% 35%, 39% 35%); }
+.t-icon.cup { background: linear-gradient(180deg, #fff6a0, #ffe600 55%, #ff9500); clip-path: polygon(18% 0, 82% 0, 82% 34%, 62% 52%, 62% 78%, 38% 78%, 38% 52%, 18% 34%); }
+.t-icon.medal-gold, .t-icon.medal-silver, .t-icon.medal-bronze { border-radius: 50%; color: #05051a; font-size: 14px; font-weight: 900; line-height: 26px; text-align: center; }
+.t-icon.medal-gold { background: radial-gradient(circle at 35% 30%, #fff6a0, #ffe600 55%, #ff9500); box-shadow: 0 0 10px rgba(255, 230, 0, 0.6); }
+.t-icon.medal-silver { background: radial-gradient(circle at 35% 30%, #ffffff, #c0c0c0 55%, #8888bb); }
+.t-icon.medal-bronze { background: radial-gradient(circle at 35% 30%, #ffd2a0, #cd7f32 55%, #7a4a00); }
+/* Locked icons go flat grey. */
+.trophy.locked .t-icon { filter: grayscale(1) brightness(0.6); box-shadow: none; }
+.trophy.locked .t-icon.ring { border-color: #8888bb; }
+.trophy.locked .t-icon.medal-gold, .trophy.locked .t-icon.medal-silver, .trophy.locked .t-icon.medal-bronze { color: #8888bb; }
+/* Row badges: 14px icons on leaderboard rows. */
+.row-badges { display: inline-flex; gap: 3px; margin-left: 6px; vertical-align: -2px; }
+.row-badges .t-icon { width: 14px; height: 14px; }
+.row-badges .t-icon.saucer { height: 8px; margin-top: 3px; }
+.row-badges .t-icon.saucer::after { width: 6px; height: 5px; margin-left: -3px; top: -5px; }
+.row-badges .t-icon.drop { width: 12px; height: 12px; margin-top: 1px; }
+.row-badges .t-icon.ring { border-width: 2px; }
+.row-badges .t-icon.medal-gold, .row-badges .t-icon.medal-silver, .row-badges .t-icon.medal-bronze { font-size: 9px; line-height: 14px; }
+/* Champion line carries the gold trophy. */
+.champion-line .t-icon { width: 15px; height: 15px; vertical-align: -2px; margin-right: 4px; }
+.champion-line .t-icon.saucer { height: 8px; margin-top: 0; }
+
+/* New trophies on the Mission Card: the trophies this round earned. */
+.new-trophies { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; align-items: center; max-width: 340px; }
+.new-trophies.hidden { display: none; }
+.new-trophies .nt-label { font-size: 11px; letter-spacing: 2px; color: #ffe600; text-shadow: 0 0 8px #ffe600; }
+.new-trophies .t-icon { width: 22px; height: 22px; }
+.new-trophies .t-icon.saucer { height: 12px; margin-top: 5px; }
+.new-trophies .t-icon.saucer::after { width: 10px; height: 7px; margin-left: -5px; top: -7px; }
+.new-trophies .t-icon.drop { width: 19px; height: 19px; margin-top: 1px; }
+.new-trophies .t-icon.ring { border-width: 3px; }
+.new-trophies .t-icon.medal-gold, .new-trophies .t-icon.medal-silver, .new-trophies .t-icon.medal-bronze { font-size: 12px; line-height: 22px; }
