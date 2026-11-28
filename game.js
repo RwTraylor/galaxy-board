@@ -2512,6 +2512,8 @@ function createSim() {
     holeEventT: 0,            // >0 while the event payout window runs (10s)
     holeCooldown: 0,          // seconds until the hole can swallow again
     holeShake: 0,             // seconds of screen shake left
+    juiceShake: 0,            // seconds of small impact shake left (render only)
+    stormCallout: 0,          // seconds the STORM strip callout stays up (render only)
     nudgeCooldown: 0,         // seconds until the player NUDGE button works again (~3s)
     multiballLaunches: 0,     // multiball launches this round
     extraBalls: [],           // multiball ships beyond the primary ball
@@ -2674,6 +2676,12 @@ function award(sim, base, kind, ball) {
   sim.score += pts;
   var b = ball || sim.ball;
   sim.events.push({ type: 'score', kind: kind, pts: pts, x: b.x, y: b.y });
+  // floating +points popup on small scoring hits (render only, throttled
+  // so the board never floods: at most 3 small popups alive at once).
+  if ((kind === 'bumper' || kind === 'sling' || kind === 'lane' || kind === 'ramp') && sim.popups.length < 3) {
+    var pc = kind === 'bumper' ? '#00f0ff' : (kind === 'sling' ? '#ff2bd6' : '#ffe600');
+    addPopup(sim, b.x, b.y - 30, '+' + pts, pc, 15);
+  }
   return pts;
 }
 
@@ -2804,6 +2812,7 @@ function launchMultiball(sim) {
   sim.multiballLaunches++;
   addPopup(sim, W / 2, 380, 'MULTIBALL!', '#00f0ff', 28);
   spawnParticles(sim, 240, 64, 20, '#00f0ff', 300);
+  sim.juiceShake = 0.3; // impact shake (render only)
   sim.events.push({ type: 'multiball' });
   return true;
 }
@@ -2827,6 +2836,7 @@ function triggerScorebreak(sim) {
   addPopup(sim, W / 2, 340, 'NEW CHAMPION', '#ffe600', 26);
   spawnParticles(sim, W / 2, 300, 30, '#ffe600', 320);
   spawnParticles(sim, W / 2, 340, 20, '#39ff6a', 260);
+  sim.juiceShake = 0.35; // impact shake (render only)
   sim.events.push({ type: 'scorebreak' });
 }
 /* Mid-round crossing check: score passes the champion score once per round. */
@@ -3117,6 +3127,8 @@ function stepSim(sim, inputs, dt) {
   if (sim.holeEventT > 0) sim.holeEventT -= dt;
   if (sim.holeCooldown > 0) sim.holeCooldown -= dt;
   if (sim.holeShake > 0) sim.holeShake -= dt;
+  if (sim.juiceShake > 0) sim.juiceShake -= dt;
+  if (sim.stormCallout > 0) sim.stormCallout -= dt;
   if (sim.nudgeCooldown > 0) sim.nudgeCooldown -= dt;
 
   /* ---- Phase 2 timers: storm + SCOREBREAK (hole closes when both end) ---- */
@@ -3160,11 +3172,13 @@ function stepSim(sim, inputs, dt) {
     }
     if (sim.state === 'playing') {
       // storm: at 0:40 (20s left) the black hole wakes for 10 seconds.
-      // No banner text — the swirl speeds up and the pull sound says it.
+      // The slim top-edge strip announces it (render only) — no banner
+      // text over the table.
       if (sim.roundTime <= 20 && sim.stormT <= 0 && !sim.stormDone) {
         sim.stormT = 10;
         sim.stormDone = true;
         sim.holeActive = true;
+        sim.stormCallout = 2.5;
         sim.events.push({ type: 'storm' });
       }
       sim.shiftTimer -= dt;
@@ -3283,6 +3297,7 @@ function stepSim(sim, inputs, dt) {
             spawnParticles(sim, r.x, r.y, 30, '#ffe600', 380);
             spawnParticles(sim, r.x, r.y, 16, '#ff2bd6', 300);
             addPopup(sim, r.x, r.y - 44, 'SCOREBREAK +5,000', '#ffe600', 22);
+            sim.juiceShake = 0.4; // impact shake on the mothership kill (render only)
             sim.events.push({ type: 'mothership', x: r.x, y: r.y });
           } else if (r.kind === 'mothership' && sim.mothershipAvailable) {
             sim.mothershipAvailable = false;
@@ -3547,6 +3562,13 @@ if (isBrowser) (function () {
   var challengeBanner = document.getElementById('challenge-banner');
   var menuChampion = document.getElementById('menu-champion');
   var menuChallenge = document.getElementById('menu-challenge');
+  var menuMascot = document.getElementById('menu-mascot');
+  var overMascot = document.getElementById('over-mascot');
+  /* Mascot images: data URI in the single-file build, asset path in the
+     dev shell. Same pattern as the table background. */
+  var mascotHappySrc = (typeof window !== 'undefined' && window.SKYPIN_MASCOT_HAPPY) || 'assets/mascot-happy.webp';
+  var mascotSadSrc = (typeof window !== 'undefined' && window.SKYPIN_MASCOT_SAD) || 'assets/mascot-sad.webp';
+  if (menuMascot) menuMascot.src = mascotHappySrc;
   var setupOverlay = document.getElementById('setup-overlay');
   var bracketOverlay = document.getElementById('bracket-overlay');
   var bracketTitle = document.getElementById('bracket-title');
@@ -4437,11 +4459,52 @@ if (isBrowser) (function () {
     pixelTextOn(ctx, text, x, y, size, color, align);
   }
 
+  /* Event strip: one slim pill at the TOP EDGE of the table — never over
+     the playfield. age/maxAge drive a fast fade-in and a fast fade-out
+     at the end of the window, so the table stays visible. */
+  function drawEventStrip(text, color, age, maxAge) {
+    var alpha = 1;
+    if (age < 0.15) alpha = age / 0.15;
+    var remain = maxAge - age;
+    if (remain < 0.5) alpha = Math.min(alpha, Math.max(0, remain / 0.5));
+    if (alpha <= 0) return;
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.font = 'bold 15px "Courier New", monospace';
+    var tw = ctx.measureText(text).width;
+    var pw = Math.min(W - 24, tw + 32);
+    var px = (W - pw) / 2, py = 10, ph = 26;
+    ctx.fillStyle = 'rgba(3,3,16,0.88)';
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(px + 6, py);
+    ctx.lineTo(px + pw - 6, py);
+    ctx.lineTo(px + pw, py + 6);
+    ctx.lineTo(px + pw, py + ph - 6);
+    ctx.lineTo(px + pw - 6, py + ph);
+    ctx.lineTo(px + 6, py + ph);
+    ctx.lineTo(px, py + ph - 6);
+    ctx.lineTo(px, py + 6);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.shadowColor = color;
+    ctx.shadowBlur = 10;
+    ctx.fillStyle = color;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, W / 2, py + ph / 2 + 1);
+    ctx.restore();
+  }
+
   /* ------------------------------ table rendering ------------------------- */
   function drawTable() {
     ctx.save();
     // screen shake while the black-hole event opens
     if (sim.holeShake > 0) ctx.translate((Math.random() - 0.5) * 8, (Math.random() - 0.5) * 8);
+    // impact shake on big hits (SCOREBREAK, multiball, mothership kill)
+    if (sim.juiceShake > 0) ctx.translate((Math.random() - 0.5) * 10, (Math.random() - 0.5) * 10);
     if (bgReady) {
       ctx.drawImage(bgCanvas, 0, 0, W, H);
     } else {
@@ -4839,27 +4902,22 @@ if (isBrowser) (function () {
     });
     ctx.globalAlpha = 1;
 
-    // SLIME TIME banner
-    if (sim.slimeTime > 0) {
-      pixelText('SLIME TIME! ' + Math.ceil(sim.slimeTime) + 's', W / 2, 470, 24, '#39ff6a');
-    }
-
-    // SCOREBREAK banner (live countdown while the overdrive runs)
+    // Event strip: one slim pill at the top edge of the table. Only one
+    // shows at a time, highest priority first — the playfield is never
+    // covered by banner text.
     if (sim.scorebreakT > 0) {
-      pixelText('SCOREBREAK ' + Math.ceil(sim.scorebreakT) + 's', W / 2, 440, 24, '#ffe600');
-    }
-
-    // BLACK HOLE EVENT banner (live countdown while the payout window runs)
-    if (sim.holeEventT > 0) {
-      pixelText('BLACK HOLE EVENT ' + Math.ceil(sim.holeEventT) + 's', W / 2, 410, 24, '#b44dff');
+      drawEventStrip('SCOREBREAK ' + Math.ceil(sim.scorebreakT) + 's', '#ffe600', 15 - sim.scorebreakT, 15);
+    } else if (sim.holeEventT > 0) {
+      drawEventStrip('BLACK HOLE EVENT ' + Math.ceil(sim.holeEventT) + 's', '#b44dff', 10 - sim.holeEventT, 10);
     } else if (allBalls(sim).some(function (b) { return b.live && b.swallowed > 0; })) {
-      pixelText('BLACK HOLE EVENT!', W / 2, 410, 26, '#b44dff');
-    }
-
-    // shift warning banner
-    if (sim.shiftWarn > 0) {
+      drawEventStrip('BLACK HOLE EVENT!', '#b44dff', 0.6, 1.2);
+    } else if (sim.stormCallout > 0) {
+      drawEventStrip('STORM! THE HOLE IS OPEN', '#00f0ff', 2.5 - sim.stormCallout, 2.5);
+    } else if (sim.slimeTime > 0) {
+      drawEventStrip('SLIME TIME! ' + Math.ceil(sim.slimeTime) + 's', '#39ff6a', 10 - sim.slimeTime, 10);
+    } else if (sim.shiftWarn > 0) {
       var blink = (Math.floor(sim.time * 8) % 2 === 0);
-      if (blink) pixelText('!! TABLE SHIFT !!', W / 2, 430, 26, '#ffe600');
+      if (blink) drawEventStrip('!! TABLE SHIFT !!', '#ffe600', 1 - sim.shiftWarn, 1);
     }
 
     // round timer bar (thin strip under the top arc)
@@ -4946,6 +5004,9 @@ if (isBrowser) (function () {
     }
     var gold = sim.scorebreakDone || newly || !!opts.gold;
     overOverlay.classList.toggle('gold', gold);
+    /* Mission Card mascot: happy when the round set a new best / crowned
+       a champion, sad otherwise. */
+    if (overMascot) overMascot.src = (gold || newly) ? mascotHappySrc : mascotSadSrc;
     overScore.textContent = dispScore.toLocaleString();
     if (overChampion) {
       if (newly || opts.crowned) {
