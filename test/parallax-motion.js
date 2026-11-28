@@ -1,26 +1,33 @@
 /* SKYPIN — parallax motion verification (four-plane model, Nov 28 2026).
    Drives the real single-file build in headless Chromium over CDP and
-   proves the depth model Ricket specified in the depth guide:
-   - NO autonomous drift: with the ball pinned and no tilt, every layer
-     offset is stable over 2 s (the old +/-48px sway is gone).
-   - CAMERA FOLLOW frame pair: ball pinned at the BOTTOM vs the TOP of
-     the table. Per-layer Y offsets must order deep < sub < playfield
+   proves the depth model Ricket specified in the depth guide, plus the
+   STILLNESS rule ("It's moving a lot for zero reason"): the table sits
+   STILL unless something gives it a reason to move.
+   - GATED CAMERA FOLLOW: the camera engages ONLY while the highest
+     live ball is in the upper lanes (above the top-third line, y=267 —
+     WARP gates at y=125, top bumper cluster at y≈201–282). Ball at the
+     BOTTOM (y=750) => every layer offset ~0. Ball at the TOP (y=110)
+     => follow ≈ -11.8px, per-layer offsets order deep < sub < playfield
      (1:1 with the camera) < shadow < upper, upper INVERSE to the camera.
      Playfield-to-ball relationship never changes (live == play, so the
      ball can never separate from its bumpers/flippers).
-   - ATTRACT: the ghost ball drives the camera; layer ratios hold
-     (upper ~1.5x play, deep ~0.4x play).
-   - SYNTHETIC DEVICE TILT: neutral, +20 deg, +45 deg (clamp proof),
-     -20 deg (sign reversal). Tilt is 0.8 px/deg clamped to +/-12 deg,
-     so a 45 deg tilt produces no more than the tight clamp; the glass
-     tilt contribution stays <= 15px. TILT OFF zeroes all tilt offsets
-     while camera follow keeps working. ENABLE TILT VIEW stays hidden
-     (no permission gate in this browser — it is iOS-only).
+   - STILLNESS: a ball sweeping the lower two-thirds (y 450–750, no
+     tilt) leaves ALL layer offsets ~0 over several seconds — normal
+     bouncing moves nothing.
+   - ATTRACT: the ghost ball drives the camera the same way — pinned
+     high it engages, pinned low it sits still.
+   - SYNTHETIC DEVICE TILT: neutral, +/-3 deg (inside the +/-4 deg
+     dead zone — ZERO movement), +20 deg (beyond the dead zone —
+     (12-4) x 0.8 = 6.4px tilt vector, glass +9.6px), +45 deg (clamp
+     proof), -20 deg (sign reversal). TILT OFF zeroes all tilt offsets
+     while camera follow keeps working when the ball is high. ENABLE
+     TILT VIEW stays hidden (no permission gate in this browser — it is
+     iOS-only).
    - EDGE EXPOSURE: at max camera + max tilt, the outer 2px strips of
      the canvas hold no transparent (void) pixels.
-   Clips: 5 fps frame sequences (camera-follow sweep + tilt sweep) are
-   encoded to H.264 High / yuv420p / faststart mp4s in
-   ~/workspace/your_files/skypin-parallax/ and ffprobe-verified.
+   Clips: 5 fps frame sequences (still play, camera engage, tilt
+   dead-zone sweep) are encoded to H.264 High / yuv420p / faststart
+   mp4s in ~/workspace/your_files/skypin-parallax/ and ffprobe-verified.
    Fails on any page exception or console error.
    Usage: node test/parallax-motion.js — exits non-zero on any failure.
    Screenshots land in /tmp/skypin-parallax/.
@@ -154,6 +161,7 @@ function getJson(url) {
         ' follow=(' + p.follow.x.toFixed(1) + ',' + p.follow.y.toFixed(1) + ')' +
         ' tilt=(' + p.tilt.x.toFixed(1) + ',' + p.tilt.y.toFixed(1) + ')';
     }
+    function p2p(arr) { return Math.max.apply(null, arr) - Math.min.apply(null, arr); }
     // Dispatch a deviceorientation event (real ctor when it carries the
     // values, else a plain Event with gamma/beta expando props).
     var tiltFn = '(function(gamma, beta){' +
@@ -223,7 +231,14 @@ function getJson(url) {
     if (motionHidden) pass('ENABLE TILT VIEW stays hidden (no permission gate here — iOS-only fallback)');
     else fail('ENABLE TILT VIEW visible without a permission gate');
 
-    // ---- A. camera follow: ball BOTTOM vs TOP frame pair --------------
+    // ---- A. camera follow: GATED — ball BOTTOM vs TOP frame pair -----
+    // The gate (topY=267, deadDeg=4) must be what the build ships.
+    var gate = await evaljs('window.__gb.parallax().gate');
+    console.log('GATE constants: topY=' + gate.topY + ' deadDeg=' + gate.deadDeg +
+      ' followAmp=' + gate.followAmp + ' tiltScale=' + gate.tiltScale + ' tiltMaxDeg=' + gate.tiltMaxDeg);
+    if (gate.topY === 267 && gate.deadDeg === 4 && gate.followAmp === 20 && gate.tiltScale === 0.8 && gate.tiltMaxDeg === 12)
+      pass('gate constants shipped: topY 267, dead zone +/-4 deg, follow +/-20px, tilt 0.8 px/deg clamped +/-12 deg');
+    else fail('gate constants wrong: ' + JSON.stringify(gate));
     await evaljs('window.__gb.startRound("TST")');
     await sleep(1500);
     // Serve timing varies (serveTimer + attract handover), so poll
@@ -236,11 +251,17 @@ function getJson(url) {
     if (play.state === 'playing' && play.live) pass('gameplay: ball live');
     else fail('round did not start: ' + JSON.stringify(play));
 
-    await pinBallSettle(750, 2000); // ball at the BOTTOM
+    await pinBallSettle(750, 2000); // ball at the BOTTOM (lower two-thirds)
     var bot = await parState();
     await shot('pair-bottom');
     console.log('BALL BOTTOM (y=' + bot.ballY.toFixed(0) + '): ' + fmtP(bot.p));
-    await pinBallSettle(110, 2000); // ball at the TOP
+    // GATED: the ball is below the top-third line, so the camera must
+    // be at rest — every layer offset ~0. This is the stillness rule:
+    // normal play in the lower two-thirds moves NOTHING.
+    if (Math.abs(bot.p.follow.y) < 1 && Math.abs(bot.p.play.y) < 1 && Math.abs(bot.p.upper.y) < 1 && Math.abs(bot.p.deep.y) < 1)
+      pass('STILL at the bottom: follow ' + bot.p.follow.y.toFixed(2) + 'px, play ' + bot.p.play.y.toFixed(2) + 'px, upper ' + bot.p.upper.y.toFixed(2) + 'px (gate closed below y=267)');
+    else fail('table moved with the ball at the bottom: ' + fmtP(bot.p));
+    await pinBallSettle(110, 2000); // ball at the TOP (upper lanes)
     var top = await parState();
     await shot('pair-top');
     console.log('BALL TOP    (y=' + top.ballY.toFixed(0) + '): ' + fmtP(top.p));
@@ -255,9 +276,10 @@ function getJson(url) {
     var dShadow = top.p.shadow.y - bot.p.shadow.y;
     var dUpper = top.p.upper.y - bot.p.upper.y;
     console.log('FRAME-PAIR deltas (top - bottom): play=' + dPlay.toFixed(1) + ' deep=' + dDeep.toFixed(1) +
-      ' sub=' + dSub.toFixed(1) + ' shadow=' + dShadow.toFixed(1) + ' upper=' + dUpper.toFixed(1) + ' (camera swing = 32px: follow -14.5 at y=110 to +17.5 at y=750)');
-    if (Math.abs(dPlay) >= 30 && Math.abs(dPlay) <= 45) pass('playfield moved 1:1 with the camera: ' + dPlay.toFixed(1) + 'px over the 40px camera swing');
-    else fail('playfield/camera 1:1 broken: play delta ' + dPlay.toFixed(1) + ' (expect ~-40)');
+      ' sub=' + dSub.toFixed(1) + ' shadow=' + dShadow.toFixed(1) + ' upper=' + dUpper.toFixed(1) +
+      ' (gated: follow -11.8px at y=110, 0 at y=750)');
+    if (Math.abs(dPlay) >= 9 && Math.abs(dPlay) <= 15) pass('playfield moved 1:1 with the gated camera: ' + dPlay.toFixed(1) + 'px (expect ~-11.8 at y=110)');
+    else fail('playfield/camera 1:1 broken: play delta ' + dPlay.toFixed(1) + ' (expect ~-11.8)');
     if (Math.abs(dDeep) < Math.abs(dSub) && Math.abs(dSub) < Math.abs(dPlay)) pass('ordering: deep (' + dDeep.toFixed(1) + ') < sub (' + dSub.toFixed(1) + ') < playfield (' + dPlay.toFixed(1) + ')');
     else fail('layer ordering broken: deep=' + dDeep.toFixed(1) + ' sub=' + dSub.toFixed(1) + ' play=' + dPlay.toFixed(1));
     if (Math.abs(dUpper) > Math.abs(dPlay) && Math.sign(dUpper) === -Math.sign(dPlay)) pass('upper habrails/glass moved MOST and INVERSE: ' + dUpper.toFixed(1) + 'px');
@@ -265,7 +287,7 @@ function getJson(url) {
     if (Math.abs(dShadow) > Math.abs(dPlay) && Math.abs(dShadow) < Math.abs(dUpper) && Math.sign(dShadow) === Math.sign(dUpper))
       pass('fake drop shadow sits between playfield and ramps: ' + dShadow.toFixed(1) + 'px (0.85x the ramp rate)');
     else fail('shadow layer wrong: shadow=' + dShadow.toFixed(1) + ' upper=' + dUpper.toFixed(1));
-    if (Math.abs(dDeep - 0.4 * dPlay) <= 2 && Math.abs(dSub - 0.6 * dPlay) <= 2 && Math.abs(dUpper + 1.5 * dPlay) <= 3)
+    if (Math.abs(dDeep / dPlay - 0.4) <= 0.08 && Math.abs(dSub / dPlay - 0.6) <= 0.08 && Math.abs(dUpper / dPlay + 1.5) <= 0.15)
       pass('rates exact: deep 0.4x, sub 0.6x, upper -1.5x of the camera');
     else fail('rates off: deep/play=' + (dDeep / dPlay).toFixed(2) + ' sub/play=' + (dSub / dPlay).toFixed(2) + ' upper/play=' + (dUpper / dPlay).toFixed(2));
     // Playfield-to-ball relationship never changes: live == play, so the
@@ -278,38 +300,60 @@ function getJson(url) {
       else fail('ball separated from its bumper at ' + (i === 0 ? 'bottom' : 'top'));
     });
 
-    // ---- A2. no autonomous drift --------------------------------------
-    // Pin off to the side (x=400) so the black hole's pull cannot
-    // jitter the ball between pins and fake a drift reading. Long
-    // settle first: the follow lerp is per-frame, so a slow headless
-    // frame rate leaves a settling tail that is not drift.
-    await pinBallSettle(600, 3500, 400);
-    var drift = [];
-    for (var di = 0; di < 10; di++) { drift.push(await parState()); await sleep(150); }
-    await unpin();
-    function p2p(arr) { return Math.max.apply(null, arr) - Math.min.apply(null, arr); }
-    var dPlayY = p2p(drift.map(function (s) { return s.p.play.y; }));
-    var dDeepY = p2p(drift.map(function (s) { return s.p.deep.y; }));
-    var dUpperY = p2p(drift.map(function (s) { return s.p.upper.y; }));
-    var dBallY = p2p(drift.map(function (s) { return s.ballY; }));
-    console.log('DRIFT (ball pinned (400,600), no tilt, 1.5s): ball y p2p=' + dBallY.toFixed(2) +
-      ' (pin + nearby geometry bounce between 16ms pins; the follow lerp averages it out)' +
-      ' | play p2p=' + dPlayY.toFixed(2) + ' deep p2p=' + dDeepY.toFixed(2) + ' upper p2p=' + dUpperY.toFixed(2) + 'px');
-    if (dPlayY < 1.0 && dDeepY < 0.6 && dUpperY < 1.5) pass('no autonomous drift: layers stable with the ball pinned (sway gone)');
-    else fail('layers still drift on their own: play p2p=' + dPlayY.toFixed(2));
-
-    // ---- A3. camera-follow clip: ball sweeps bottom -> top ------------
-    await pinBallSettle(750, 1200);
-    for (var ci = 1; ci <= 20; ci++) {
-      var y = 750 - (750 - 110) * (ci - 1) / 19;
-      await evaljs('window.__pinY = ' + y.toFixed(0) + ';');
-      await sleep(200);
-      await shot('clip-game-' + ('0' + ci).slice(-2));
+    // ---- A1. STILLNESS: ball sweeping the lower two-thirds ----------
+    // A real bounce: pinY oscillates 450 <-> 750 (below the 267 gate)
+    // while the ball stays live. The follow target is 0 the whole
+    // time, so every layer offset must stay ~0 — normal play in the
+    // lower two-thirds moves NOTHING. Settle first so the follow lerp
+    // carries no tail from the top pin above.
+    await pinBallSettle(600, 2500, 400);
+    var still = [];
+    for (var si = 0; si < 40; si++) {
+      var sy = 600 - 150 * Math.sin(si / 40 * Math.PI * 4); // 450..750, two full bounces
+      await evaljs('window.__pinY = ' + sy.toFixed(0) + ';');
+      await sleep(100);
+      still.push(await parState());
     }
     await unpin();
-    encodeClip('clip-game', 'skypin-parallax-camera-follow.mp4');
+    var sPlayY = p2p(still.map(function (s) { return s.p.play.y; }));
+    var sDeepY = p2p(still.map(function (s) { return s.p.deep.y; }));
+    var sSubY = p2p(still.map(function (s) { return s.p.sub.y; }));
+    var sUpperY = p2p(still.map(function (s) { return s.p.upper.y; }));
+    var sFolY = p2p(still.map(function (s) { return s.p.follow.y; }));
+    var sBallY = p2p(still.map(function (s) { return s.ballY; }));
+    console.log('STILLNESS (ball sweeping y 450-750, no tilt, 4s): ball y p2p=' + sBallY.toFixed(0) +
+      'px | follow p2p=' + sFolY.toFixed(2) + ' play p2p=' + sPlayY.toFixed(2) +
+      ' deep p2p=' + sDeepY.toFixed(2) + ' sub p2p=' + sSubY.toFixed(2) + ' upper p2p=' + sUpperY.toFixed(2) + 'px');
+    if (sFolY < 0.5 && sPlayY < 0.5 && sDeepY < 0.5 && sSubY < 0.5 && sUpperY < 0.75)
+      pass('STILL: bouncing in the lower two-thirds moves nothing (all layer p2p < 0.5px)');
+    else fail('table still moves during normal play: follow p2p=' + sFolY.toFixed(2) + ' play p2p=' + sPlayY.toFixed(2));
 
-    // ---- B. attract: ghost ball drives the camera ---------------------
+    // ---- A2. clips: still play + camera engage -----------------------
+    // Clip 1 — STILL PLAY: ball bounces 450 <-> 750, the table sits
+    // still the whole time (the proof Ricket asked for).
+    await pinBallSettle(600, 1200, 400);
+    for (var c1 = 1; c1 <= 20; c1++) {
+      var y1 = 600 - 150 * Math.sin((c1 - 1) / 19 * Math.PI * 4);
+      await evaljs('window.__pinY = ' + y1.toFixed(0) + ';');
+      await sleep(200);
+      await shot('clip-still-' + ('0' + c1).slice(-2));
+    }
+    await unpin();
+    encodeClip('clip-still', 'skypin-parallax-still-play.mp4');
+    // Clip 2 — CAMERA ENGAGE: ball sweeps 600 -> 110, crossing the
+    // 267 gate. Still until the threshold, then the camera engages
+    // and the layers separate.
+    await pinBallSettle(600, 1200);
+    for (var c2 = 1; c2 <= 20; c2++) {
+      var y2 = 600 - (600 - 110) * (c2 - 1) / 19;
+      await evaljs('window.__pinY = ' + y2.toFixed(0) + ';');
+      await sleep(200);
+      await shot('clip-engage-' + ('0' + c2).slice(-2));
+    }
+    await unpin();
+    encodeClip('clip-engage', 'skypin-parallax-camera-engage.mp4');
+
+    // ---- B. attract: ghost ball drives the camera, gated the same way
     await send('Page.reload', { ignoreCache: true });
     await sleep(2500);
     // The ghost ball serves ~0.5s after load and re-serves ~0.8s after
@@ -322,38 +366,62 @@ function getJson(url) {
     }
     if (menu.state === 'menu' && menu.live) pass('attract: ghost ball live on menu');
     else fail('attract state wrong: ' + JSON.stringify(menu));
+    // Pinned HIGH: the ghost is in the upper lanes, so the camera
+    // engages exactly like in gameplay.
+    await pinBallSettle(110, 2000);
+    var aTop = await parState();
+    console.log('ATTRACT ghost HIGH (y=110): ' + fmtP(aTop.p));
+    if (aTop.p.follow.y <= -9 && aTop.p.follow.y >= -15 && Math.abs(aTop.p.upper.y / aTop.p.play.y + 1.5) <= 0.15 && Math.abs(aTop.p.deep.y / aTop.p.play.y - 0.4) <= 0.08)
+      pass('attract: ghost ball high engages the camera (follow ' + aTop.p.follow.y.toFixed(1) + 'px, upper/play ' + (aTop.p.upper.y / aTop.p.play.y).toFixed(2) + ', deep/play ' + (aTop.p.deep.y / aTop.p.play.y).toFixed(2) + ')');
+    else fail('attract camera did not engage with the ghost high: ' + fmtP(aTop.p));
+    // Pinned LOW: the ghost is in the lower two-thirds, so the camera
+    // eases back to center and the table sits still.
+    await pinBallSettle(600, 2500);
+    var aLow = await parState();
+    console.log('ATTRACT ghost LOW (y=600): ' + fmtP(aLow.p));
+    if (Math.abs(aLow.p.follow.y) < 1 && Math.abs(aLow.p.play.y) < 1 && Math.abs(aLow.p.upper.y) < 1)
+      pass('attract: ghost ball low sits still (follow ' + aLow.p.follow.y.toFixed(2) + 'px)');
+    else fail('attract table moved with the ghost low: ' + fmtP(aLow.p));
+    await unpin();
+    // Natural observation only (logged, not asserted): the ghost ball
+    // plays on its own for 12s; the follow range shows it engaging
+    // when it climbs and resting when it drops.
     var aSamples = [];
     for (var ai = 0; ai < 120; ai++) { aSamples.push(await parState()); await sleep(100); }
     var folY = aSamples.map(function (s) { return s.p.follow.y; });
-    var folRange = p2p(folY);
-    var ratiosU = [], ratiosD = [];
-    aSamples.forEach(function (s) {
-      if (Math.abs(s.p.play.y) > 5) {
-        ratiosU.push(Math.abs(s.p.upper.y / s.p.play.y));
-        ratiosD.push(Math.abs(s.p.deep.y / s.p.play.y));
-      }
-    });
-    function mean(a) { return a.reduce(function (x, y) { return x + y; }, 0) / a.length; }
-    console.log('ATTRACT: camera follow range=' + folRange.toFixed(1) + 'px over 12s | upper/play ratio mean=' +
-      (ratiosU.length ? mean(ratiosU).toFixed(2) : 'n/a') + ' | deep/play ratio mean=' +
-      (ratiosD.length ? mean(ratiosD).toFixed(2) : 'n/a'));
-    if (folRange >= 4) pass('attract: ghost ball drives the camera (follow range ' + folRange.toFixed(1) + 'px)');
-    else fail('attract camera does not move: follow range ' + folRange.toFixed(1));
-    if (ratiosU.length >= 10 && mean(ratiosU) >= 1.35 && mean(ratiosU) <= 1.65) pass('attract: upper/glass ~1.5x playfield (mean ' + mean(ratiosU).toFixed(2) + ')');
-    else fail('attract upper ratio wrong: ' + (ratiosU.length ? mean(ratiosU).toFixed(2) : 'no samples'));
-    if (ratiosD.length >= 10 && mean(ratiosD) >= 0.3 && mean(ratiosD) <= 0.5) pass('attract: deep background ~0.4x playfield (mean ' + mean(ratiosD).toFixed(2) + ')');
-    else fail('attract deep ratio wrong: ' + (ratiosD.length ? mean(ratiosD).toFixed(2) : 'no samples'));
+    console.log('ATTRACT natural: camera follow range=' + p2p(folY).toFixed(1) + 'px over 12s (engages only when the ghost climbs)');
 
     // ---- C. synthetic device tilt -------------------------------------
     console.log('requestPermission type in this browser: ' + await evaljs('typeof DeviceOrientationEvent.requestPermission'));
     var how = await evaljs(tiltFn + '(0, 60)');
     console.log('orientation dispatch via: ' + how);
-    await pinBallSettle(400, 2500); // centre the ball: follow target ~0, isolates tilt
+    await pinBallSettle(400, 2500); // centre the ball: follow target ~0 (y=400 is below the 267 gate), isolates tilt
     var base = await parState();
     if (base.p.tilt.active) pass('motion active after neutral event (dispatched via ' + how + ')');
     else fail('motion did not activate after neutral orientation event');
     console.log('TILT baseline: tilt=(' + base.p.tilt.x.toFixed(1) + ',' + base.p.tilt.y.toFixed(1) +
       ') upper=(' + base.p.upper.x.toFixed(1) + ',' + base.p.upper.y.toFixed(1) + ')');
+
+    // ---- C0. DEAD ZONE: +/-3 deg around neutral moves NOTHING --------
+    // Hand tremor and casual holding sway live inside +/-4 deg, so a
+    // small tilt must produce zero layer movement.
+    await evaljs(tiltFn + '(3, 63)'); // +3 deg gamma and beta from neutral
+    await sleep(1500);
+    var dz1 = await parState();
+    console.log('TILT +3deg (inside dead zone): tilt=(' + dz1.p.tilt.x.toFixed(2) + ',' + dz1.p.tilt.y.toFixed(2) +
+      ') upper=(' + dz1.p.upper.x.toFixed(2) + ',' + dz1.p.upper.y.toFixed(2) + ')');
+    if (Math.abs(dz1.p.tilt.x) < 0.5 && Math.abs(dz1.p.tilt.y) < 0.5 && Math.abs(dz1.p.upper.x) < 0.75 && Math.abs(dz1.p.upper.y) < 0.75)
+      pass('DEAD ZONE: +3deg tilt moves nothing (tilt ' + dz1.p.tilt.x.toFixed(2) + 'px, glass ' + dz1.p.upper.x.toFixed(2) + 'px)');
+    else fail('dead zone leaked at +3deg: tilt=(' + dz1.p.tilt.x.toFixed(2) + ',' + dz1.p.tilt.y.toFixed(2) + ')');
+    await evaljs(tiltFn + '(-3, 57)'); // -3 deg from neutral
+    await sleep(1500);
+    var dz2 = await parState();
+    console.log('TILT -3deg (inside dead zone): tilt=(' + dz2.p.tilt.x.toFixed(2) + ',' + dz2.p.tilt.y.toFixed(2) + ')');
+    if (Math.abs(dz2.p.tilt.x) < 0.5 && Math.abs(dz2.p.tilt.y) < 0.5)
+      pass('DEAD ZONE: -3deg tilt moves nothing (tilt ' + dz2.p.tilt.x.toFixed(2) + 'px)');
+    else fail('dead zone leaked at -3deg: tilt=(' + dz2.p.tilt.x.toFixed(2) + ',' + dz2.p.tilt.y.toFixed(2) + ')');
+    await evaljs(tiltFn + '(0, 60)'); // back to neutral before the beyond-zone probes
+    await sleep(1200);
 
     await evaljs(tiltFn + '(20, 80)'); // +20 deg gamma and beta from neutral
     await sleep(1500);
@@ -367,13 +435,15 @@ function getJson(url) {
     console.log('TILT +20deg: tilt delta=(' + dTiltX.toFixed(1) + ',' + dTiltY.toFixed(1) +
       ') upper delta=(' + upperTiltX.toFixed(1) + ',' + upperTiltY.toFixed(1) +
       ') deep delta=(' + deepTiltX.toFixed(1) + ',' + (t1.p.deep.y - base.p.deep.y).toFixed(1) + ')');
-    if (Math.abs(dTiltX) >= 8.5 && Math.abs(dTiltX) <= 10.5 && Math.abs(dTiltY) >= 8.5 && Math.abs(dTiltY) <= 10.5)
-      pass('tilt clamped tight: +20deg gives ' + dTiltX.toFixed(1) + 'px (0.8 px/deg x 12 deg clamp = 9.6px)');
-    else fail('tilt not at the tight clamp: dx=' + dTiltX.toFixed(1) + ' dy=' + dTiltY.toFixed(1) + ' (expect ~9.6)');
+    // Beyond the dead zone: (12 deg clamp - 4 deg dead zone) x 0.8
+    // px/deg = 6.4px tilt vector; glass -1.5x => +9.6px.
+    if (Math.abs(dTiltX) >= 5.6 && Math.abs(dTiltX) <= 7.2 && Math.abs(dTiltY) >= 5.6 && Math.abs(dTiltY) <= 7.2)
+      pass('tilt beyond the dead zone: +20deg gives ' + dTiltX.toFixed(1) + 'px ((12 deg clamp - 4 deg dead zone) x 0.8 px/deg = 6.4px)');
+    else fail('tilt not at the dead-zone-adjusted clamp: dx=' + dTiltX.toFixed(1) + ' dy=' + dTiltY.toFixed(1) + ' (expect ~6.4)');
     // X is the pure-tilt axis (follow.x is always 0); Y carries the
     // follow lerp's settling tail, so its window is wider.
-    if (Math.abs(upperTiltX) >= 12 && Math.abs(upperTiltX) <= 16 && Math.abs(upperTiltY) >= 10 && Math.abs(upperTiltY) <= 16)
-      pass('glass tilt contribution ' + upperTiltX.toFixed(1) + 'px (X, pure tilt), inside the 12-15px guide');
+    if (Math.abs(upperTiltX) >= 8.4 && Math.abs(upperTiltX) <= 10.8 && Math.abs(upperTiltY) >= 7.5 && Math.abs(upperTiltY) <= 11.5)
+      pass('glass tilt contribution ' + upperTiltX.toFixed(1) + 'px (X, pure tilt), inside the 9.6px cap');
     else fail('glass tilt contribution out of guide: (' + upperTiltX.toFixed(1) + ',' + upperTiltY.toFixed(1) + ')');
     if (Math.abs(deepTiltX) < Math.abs(upperTiltX)) pass('deep layer moved least on tilt (' + deepTiltX.toFixed(1) + 'px vs glass ' + upperTiltX.toFixed(1) + 'px)');
     else fail('deep/tilt ordering broken');
@@ -391,7 +461,7 @@ function getJson(url) {
     var t2 = await parState();
     await shot('tilt-minus20');
     console.log('TILT -20deg: tilt=(' + t2.p.tilt.x.toFixed(1) + ',' + t2.p.tilt.y.toFixed(1) + ')');
-    if (t2.p.tilt.x > 0 && (t2.p.tilt.x - t1.p.tilt.x) >= 15) pass('tilt reverses: +20deg -> -20deg swings tilt.x by ' + (t2.p.tilt.x - t1.p.tilt.x).toFixed(1) + 'px');
+    if (t2.p.tilt.x > 0 && (t2.p.tilt.x - t1.p.tilt.x) >= 11) pass('tilt reverses: +20deg -> -20deg swings tilt.x by ' + (t2.p.tilt.x - t1.p.tilt.x).toFixed(1) + 'px');
     else fail('tilt did not reverse: tilt.x=' + t2.p.tilt.x.toFixed(1));
 
     // ---- C2. TILT OFF zeroes tilt, camera keeps working ---------------
@@ -407,10 +477,10 @@ function getJson(url) {
     console.log('TILT OFF +20deg event: tilt=(' + tOff.p.tilt.x.toFixed(1) + ',' + tOff.p.tilt.y.toFixed(1) + ')');
     if (Math.abs(tOff.p.tilt.x) < 0.5 && Math.abs(tOff.p.tilt.y) < 0.5) pass('TILT OFF: tilt offsets zeroed despite a +20deg event');
     else fail('TILT OFF did not zero tilt: (' + tOff.p.tilt.x.toFixed(1) + ',' + tOff.p.tilt.y.toFixed(1) + ')');
-    await pinBallSettle(110, 2000); // camera follow must still work (follow -14.5 at y=110)
+    await pinBallSettle(110, 2000); // camera follow must still work when the ball is high (follow -11.8 at y=110)
     var offTop = await parState();
     await unpin();
-    if (offTop.p.follow.y < -12 && Math.abs(offTop.p.play.y - offTop.p.follow.y) < 1.5)
+    if (offTop.p.follow.y <= -9 && offTop.p.follow.y >= -15 && Math.abs(offTop.p.play.y - offTop.p.follow.y) < 1.5)
       pass('TILT OFF: camera-only parallax keeps working (follow ' + offTop.p.follow.y.toFixed(1) + 'px at the top, play 1:1)');
     else fail('TILT OFF broke camera follow: follow=' + offTop.p.follow.y.toFixed(1) + ' play=' + offTop.p.play.y.toFixed(1));
     await evaljs('window.__gb.setTiltEnabled(true)');
@@ -420,27 +490,29 @@ function getJson(url) {
     else fail('tilt did not re-enable: ' + onLabel);
 
     // ---- C3. tilt clip: sweep gamma -12 -> +12 deg --------------------
+    // The dead zone shows in the middle of the sweep: frames near
+    // gamma 0 (within +/-4 deg) hold still, the ends move.
     for (var ti = 1; ti <= 20; ti++) {
       var g = -12 + 24 * (ti - 1) / 19;
       await evaljs(tiltFn + '(' + g.toFixed(1) + ', 60)');
       await sleep(200);
       await shot('clip-tilt-' + ('0' + ti).slice(-2));
     }
-    encodeClip('clip-tilt', 'skypin-parallax-tilt.mp4');
+    encodeClip('clip-tilt', 'skypin-parallax-tilt-deadzone.mp4');
 
     // ---- D. edge exposure at max camera + max tilt --------------------
     await evaljs(tiltFn + '(0, 60)');
     await sleep(800);
     await pinBallSettle(0, 2000); // camera -20 (ball at the very top)
-    await evaljs(tiltFn + '(12, 72)'); // tilt -9.6 (max): play.y ~ -29.6
+    await evaljs(tiltFn + '(12, 72)'); // tilt -6.4 (max with the dead zone): play.y ~ -26.4
     await sleep(1200);
     var edge1 = await parState();
     console.log('EDGE max: play=(' + edge1.p.play.x.toFixed(1) + ',' + edge1.p.play.y.toFixed(1) + ') upper=(' + edge1.p.upper.x.toFixed(1) + ',' + edge1.p.upper.y.toFixed(1) + ')');
-    if (Math.abs(edge1.p.play.y) >= 28) pass('edge probe runs at near-max playfield offset (' + edge1.p.play.y.toFixed(1) + 'px of the 30px clamp)');
+    if (Math.abs(edge1.p.play.y) >= 24) pass('edge probe runs at near-max playfield offset (' + edge1.p.play.y.toFixed(1) + 'px of the 30px clamp)');
     else fail('edge probe did not reach max offset: play.y=' + edge1.p.play.y.toFixed(1));
     await edgeProbe('max camera (top) + max tilt');
     await pinBallSettle(800, 2000); // camera +20 (ball at the very bottom; drain is y>818)
-    await evaljs(tiltFn + '(-12, 48)'); // tilt +9.6: play.y ~ +29.6
+    await evaljs(tiltFn + '(-12, 48)'); // tilt +6.4: play.y ~ +26.4
     await sleep(1200);
     await edgeProbe('max camera (bottom) + max tilt');
     await unpin();

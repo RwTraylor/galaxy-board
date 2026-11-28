@@ -110,7 +110,7 @@ at phone (390×844), tablet (820×1180) and desktop (1440×900) widths.
 | `test/audio-probe.js` | Real headless-browser audio capture: records the actual WebAudio mix via MediaRecorder |
 | `test/audio-analyze.js` | Decodes a probe recording and reports RMS + per-frequency energy per second |
 | `test/draw-smoke.js` | Headless Chromium draw smoke: attract mode, black-hole event + multiball, player-nudge pocket rescue, Mission Card render |
-| `test/parallax-motion.js` | Four-plane depth verification: no-sway stability, ball-bottom vs ball-top frame pair (per-layer offsets + rates), attract camera ratios, synthetic tilt clamp + TILT OFF toggle, edge-exposure probe; encodes the camera-follow + tilt clips |
+| `test/parallax-motion.js` | Four-plane depth verification: gated camera follow + tilt dead zone — stillness sweep (ball in the lower two-thirds moves nothing), ball-bottom vs ball-top frame pair (per-layer offsets + rates), attract gating, synthetic tilt dead zone + clamp + TILT OFF toggle, edge-exposure probe; encodes the still-play + camera-engage + tilt-dead-zone clips |
 | `README.md` | This file |
 
 ## Verification (proof, not promises)

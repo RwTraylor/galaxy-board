@@ -5488,11 +5488,25 @@ if (isBrowser) (function () {
      contribution caps at 14.4px). The playfield offset is clamped to
      +/-30px, inside the art's 32px oversize margin, so no edge ever
      bleeds. Every plane canvas is oversized 96px per side (20% of the
-     480px width) against a max plane offset of 44.4px (upper). */
+     480px width) against a max plane offset of 44.4px (upper).
+     STILLNESS (Nov 28, 2026 — Ricket: "It's moving a lot for zero
+     reason"): the table sits STILL unless something gives it a reason
+     to move. The camera follow is GATED: it engages ONLY while the
+     highest live ball is in the upper lanes (above the top-third line,
+     y=267 — the WARP gates sit at y=125, the top bumper cluster at
+     y≈201–282, so everything above the line is lanes + top bumpers
+     and everything below it is the main field). Normal bouncing in the
+     lower two-thirds produces ZERO camera movement; the lerp eases the
+     camera back to center as the ball drops. Tilt has a +/-4 deg DEAD
+     ZONE around neutral: hand tremor and casual holding sway move
+     nothing; the zone is subtractive, so the response past it is
+     continuous (no jump at the boundary). With the dead zone the max
+     tilt vector is (12-4) x 0.8 = 6.4px; the glass tilt contribution
+     caps at 9.6px. */
   var PAR = {
     deepRate: 0.4, subRate: 0.6, upperRate: -1.5, shadowRate: -1.275,
-    tiltScale: 0.8, tiltMaxDeg: 12,
-    followAmp: 20, followLerp: 0.06, tiltLerp: 0.08,
+    tiltScale: 0.8, tiltMaxDeg: 12, tiltDeadDeg: 4,
+    followAmp: 20, followTopY: 267, followLerp: 0.06, tiltLerp: 0.08,
     playClamp: 30, artMargin: 32, planeMargin: 96
   };
   var parFollow = { x: 0, y: 0 };
@@ -5513,10 +5527,15 @@ if (isBrowser) (function () {
     }
     // Tilt the device right -> the view shifts left, as if looking
     // through a window you are rotating. Near layers shift most.
-    // Tightly clamped: +/-12 deg at 0.8 px/deg is 9.6px max, so nudging
-    // the table never gets nauseating.
+    // Tightly clamped: +/-12 deg at 0.8 px/deg. Dead zone: the first
+    // +/-4 deg around neutral are ignored, so hand tremor and casual
+    // holding sway move nothing. Subtractive, so the response past
+    // the boundary is continuous — no jump at +/-4 deg. Max tilt
+    // vector with the dead zone is (12-4) x 0.8 = 6.4px.
     var dg = clamp(e.gamma - parMotion.nGamma, -PAR.tiltMaxDeg, PAR.tiltMaxDeg);
     var db = clamp(e.beta - parMotion.nBeta, -PAR.tiltMaxDeg, PAR.tiltMaxDeg);
+    dg = Math.abs(dg) < PAR.tiltDeadDeg ? 0 : dg - Math.sign(dg) * PAR.tiltDeadDeg;
+    db = Math.abs(db) < PAR.tiltDeadDeg ? 0 : db - Math.sign(db) * PAR.tiltDeadDeg;
     parMotion.tx = -dg * PAR.tiltScale;
     parMotion.ty = -db * PAR.tiltScale;
   }
@@ -5800,20 +5819,26 @@ if (isBrowser) (function () {
       shx += (Math.random() - 0.5) * mAmp; shy += (Math.random() - 0.5) * mAmp;
     }
     // Parallax, four-plane model (see the PAR block): NO sway — the
-    // table never moves on its own. Camera = vertical ball follow only
-    // (the ghost ball drives it in attract mode), lerped so it glides.
-    // Tilt = the device sensor, lerped, tightly clamped. One base
-    // vector (camera + tilt); every plane rates against it, so the
-    // layer separation is exact: deep 0.4x, sub 0.6x, playfield 1.0x
-    // (the anchor), shadow -1.275x, upper/glass -1.5x (inverse).
+    // table never moves on its own. Camera = GATED vertical ball
+    // follow (the ghost ball drives it in attract mode), lerped so it
+    // glides. The gate: the camera engages ONLY while the highest
+    // live ball is in the upper lanes (above the top-third line,
+    // y=267); below that the target is 0 and the table sits still,
+    // and the lerp eases it back to center as the ball drops. The
+    // ramp is continuous at the threshold (0 there, -20px at y=0).
+    // Tilt = the device sensor, lerped, tightly clamped, with a
+    // +/-4 deg dead zone around neutral. One base vector (camera +
+    // tilt); every plane rates against it, so the layer separation is
+    // exact: deep 0.4x, sub 0.6x, playfield 1.0x (the anchor), shadow
+    // -1.275x, upper/glass -1.5x (inverse).
     parMotion.x += (parMotion.tx - parMotion.x) * PAR.tiltLerp;
     parMotion.y += (parMotion.ty - parMotion.y) * PAR.tiltLerp;
-    var folTY = 0, nLive = 0, sumY = 0;
+    var folTY = 0, minY = Infinity;
     allBalls(sim).forEach(function (b) {
-      if (b.live) { sumY += b.y; nLive++; }
+      if (b.live && b.y < minY) minY = b.y;
     });
-    if (nLive > 0) {
-      folTY = ((sumY / nLive) - H / 2) / (H / 2) * PAR.followAmp;
+    if (minY !== Infinity && minY < PAR.followTopY) {
+      folTY = ((minY - PAR.followTopY) / PAR.followTopY) * PAR.followAmp;
     }
     parFollow.x = 0;
     parFollow.y += (folTY - parFollow.y) * PAR.followLerp;
@@ -6577,7 +6602,8 @@ if (isBrowser) (function () {
         glass: { x: parUpper.x, y: parUpper.y },
         tilt: { x: parMotion.x, y: parMotion.y, active: parMotion.active, enabled: tiltEnabled },
         follow: { x: parFollow.x, y: parFollow.y },
-        camera: { x: 0, y: parFollow.y }
+        camera: { x: 0, y: parFollow.y },
+        gate: { topY: PAR.followTopY, deadDeg: PAR.tiltDeadDeg, followAmp: PAR.followAmp, tiltScale: PAR.tiltScale, tiltMaxDeg: PAR.tiltMaxDeg }
       };
     },
     setTiltEnabled: setTiltEnabled
