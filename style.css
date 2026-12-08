@@ -709,3 +709,22 @@ body.touch .kb-hint { display: none; }
 .new-trophies .t-icon.drop { width: 19px; height: 19px; margin-top: 1px; }
 .new-trophies .t-icon.ring { border-width: 3px; }
 .new-trophies .t-icon.medal-gold, .new-trophies .t-icon.medal-silver, .new-trophies .t-icon.medal-bronze { font-size: 12px; line-height: 22px; }
+
+/* ---- Leaderboard medals + Master of the Universe + Hall of Fame -------- */
+/* Medal-count chips: a plain CSS medal circle (same shapes as the rank
+   trophies, empty — the count rides beside it) plus ×N. Static DOM,
+   rendered on round end / screen open only. */
+.medal-chip { display: inline-flex; align-items: center; gap: 2px; margin-left: 5px; font-size: 11px; font-weight: bold; color: #fff; vertical-align: -2px; }
+.medal-chip .t-icon { width: 14px; height: 14px; }
+.medal-chip .t-icon.medal-gold, .medal-chip .t-icon.medal-silver, .medal-chip .t-icon.medal-bronze { font-size: 9px; line-height: 14px; }
+/* Master of the Universe: gold title text, no icon asset. */
+.master-badge { display: inline-block; margin-left: 6px; font-size: 10px; letter-spacing: 1px; font-weight: bold; color: #ffe600; text-shadow: 0 0 8px #ffe600; vertical-align: -1px; }
+/* Mission Card medal line: counts + title for the player who just played. */
+.medal-line { display: flex; flex-wrap: wrap; gap: 4px; justify-content: center; align-items: center; font-size: 13px; font-weight: bold; letter-spacing: 1px; color: #fff; max-width: 340px; }
+.medal-line.hidden { display: none; }
+.medal-line .medal-chip { font-size: 13px; }
+.medal-line .medal-chip .t-icon { width: 18px; height: 18px; }
+.medal-line .master-badge { font-size: 13px; letter-spacing: 2px; }
+/* Hall of Fame rows reuse the .scores list; the tag reads gold. */
+.hof-tag { font-weight: bold; color: #ffe600; }
+#hof-list .master-badge { font-size: 9px; }

@@ -49,6 +49,7 @@
         <button id="btn-solo" type="button">SOLO</button>
         <button id="btn-tourney" type="button">TOURNAMENT</button>
       </div>
+      <button id="btn-hof" type="button" class="ghost">HALL OF FAME</button>
       <button id="btn-motion" type="button" class="ghost hidden">ENABLE TILT VIEW</button>
       <button id="btn-tilt" type="button" class="ghost">TILT: ON</button>
       <p class="blink">— TAP TO START —</p>
@@ -88,12 +89,22 @@
       </div>
     </div>
 
+    <div id="hof-overlay" class="overlay hidden">
+      <h1>HALL OF FAME</h1>
+      <p class="tagline">MASTERS OF THE UNIVERSE • 10 FIRST-PLACE FINISHES</p>
+      <div class="scores">
+        <ol id="hof-list"></ol>
+      </div>
+      <button id="btn-hof-back" type="button" class="ghost">BACK</button>
+    </div>
+
     <div id="gameover-overlay" class="overlay hidden">
       <h1>MISSION CARD</h1>
       <div class="mascot-frame small"><img id="over-mascot" src="assets/mascot-happy.webp" alt="SKYPIN pilot mascot"></div>
       <p class="micro">ROUND COMPLETE // MISSION CARD</p>
       <p class="final-score"><span id="over-score">0</span></p>
       <p id="over-champion" class="champion-line hidden"></p>
+      <p id="over-medals" class="medal-line hidden"></p>
       <p id="over-challenge" class="challenge-line hidden"></p>
       <div id="over-stats" class="mission-stats"></div>
       <div id="over-trophies" class="new-trophies hidden"></div>

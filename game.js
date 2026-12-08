@@ -2326,6 +2326,51 @@ function nextChampion(stored, score, tag) {
   }
   return stored;
 }
+
+/* ------------------------------ leaderboard medals ----------------------- */
+/* Leaderboard medals + Master of the Universe + Hall of Fame — pure data
+   logic (no DOM, no storage), so Node tests can drive it. The browser
+   layer below persists the two maps (galaxyBoardMedals,
+   galaxyBoardHallOfFame) and renders them. Distinct from the one-time
+   Gold/Silver/Bronze rank TROPHIES (Nov 28, galaxyBoardTrophies): those
+   are single feats; medals are counts that accumulate per finish. */
+var MASTER_GOLD = 10; // first-place finishes to earn Master of the Universe
+/* Medal kind for a leaderboard finish, or null outside the top 3. */
+function medalForRank(rank) {
+  return rank === 1 ? 'gold' : (rank === 2 ? 'silver' : (rank === 3 ? 'bronze' : null));
+}
+function emptyMedals() { return { gold: 0, silver: 0, bronze: 0 }; }
+/* A tag's counts from the medals map (a defensive copy; unknown tags
+   start empty). Tolerates entries saved before a kind existed. */
+function medalsFor(map, tag) {
+  var m = (map && tag) ? map[tag] : null;
+  if (!m) return emptyMedals();
+  return { gold: m.gold | 0, silver: m.silver | 0, bronze: m.bronze | 0 };
+}
+function isMaster(counts) { return (counts.gold | 0) >= MASTER_GOLD; }
+/* Add one medal of `kind` to map[tag] (mutates the map, returns the tag's
+   counts). The caller persists. No-op for a null kind or missing tag. */
+function addMedal(map, tag, kind) {
+  if (!map || !tag || (kind !== 'gold' && kind !== 'silver' && kind !== 'bronze')) return medalsFor(map, tag);
+  var c = medalsFor(map, tag);
+  c[kind]++;
+  map[tag] = c;
+  return c;
+}
+/* Is `tag` already enshrined in the Hall of Fame list? */
+function isEnshrined(hof, tag) {
+  if (!Array.isArray(hof) || !tag) return false;
+  for (var i = 0; i < hof.length; i++) if (hof[i].tag === tag) return true;
+  return false;
+}
+/* Enshrine a Master: one entry per tag, forever (idempotent — a second
+   call for the same tag adds nothing). Records the tag, the medal counts
+   at enshrinement, and the date. Returns true when a new entry was added. */
+function enshrineMaster(hof, tag, counts, date) {
+  if (!Array.isArray(hof) || !tag || !isMaster(counts) || isEnshrined(hof, tag)) return false;
+  hof.push({ tag: tag, gold: counts.gold | 0, silver: counts.silver | 0, bronze: counts.bronze | 0, date: date || '' });
+  return true;
+}
 /* QR matrix via the vendored encoder (typeNumber 0 = auto, 'M'). */
 function qrMatrix(text) {
   var qr = qrcode(0, 'M');
@@ -3512,6 +3557,10 @@ if (typeof module !== 'undefined' && module.exports) {
     fitSize: fitSize, postureFor: postureFor,
     parseChallenge: parseChallenge, buildChallengeUrl: buildChallengeUrl,
     nextChampion: nextChampion, qrMatrix: qrMatrix, drawQRCode: drawQRCode,
+    MASTER_GOLD: MASTER_GOLD, medalForRank: medalForRank,
+    emptyMedals: emptyMedals, medalsFor: medalsFor, isMaster: isMaster,
+    addMedal: addMedal, isEnshrined: isEnshrined,
+    enshrineMaster: enshrineMaster,
     triggerScorebreak: triggerScorebreak, maybeScorebreak: maybeScorebreak,
     triggerHoleEvent: triggerHoleEvent, launchMultiball: launchMultiball,
     drainBall: drainBall, liveBallCount: liveBallCount, allBalls: allBalls,
@@ -3567,6 +3616,9 @@ if (isBrowser) (function () {
   var trophyCaseEl = document.getElementById('trophy-case');
   var trophyToastEl = document.getElementById('trophy-toast');
   var overTrophiesEl = document.getElementById('over-trophies');
+  var overMedalsEl = document.getElementById('over-medals');
+  var hofOverlay = document.getElementById('hof-overlay');
+  var hofList = document.getElementById('hof-list');
   var cabinetEl = document.getElementById('cabinet');
   /* Mascot images: data URI in the single-file build, asset path in the
      dev shell. Same pattern as the table background. */
@@ -3836,24 +3888,31 @@ if (isBrowser) (function () {
       return Array.isArray(arr) ? arr : [];
     } catch (e) { return []; }
   }
-  function saveScore(score, trophies) {
+  function saveScore(score, trophies, tag) {
     var arr = loadScores();
-    arr.push({ score: score, date: new Date().toISOString().slice(0, 10), trophies: trophies || [] });
+    arr.push({ score: score, date: new Date().toISOString().slice(0, 10), trophies: trophies || [], tag: tag || '' });
     arr.sort(function (a, b) { return b.score - a.score; });
     arr = arr.slice(0, 5);
     try { localStorage.setItem(LS_KEY, JSON.stringify(arr)); } catch (e) {}
     return arr;
   }
+  /* Leaderboard rows carry each holder's medal counts (when the entry
+     has a tag — entries saved before tags existed show none) and the
+     Master of the Universe badge when the holder earned the title.
+     Rendered on round end / screen open only — never per frame. */
   function renderScores(el, arr) {
     if (!el) return;
     if (!arr.length) { el.innerHTML = '<li>NO PILOTS YET — BE THE FIRST</li>'; return; }
+    var medals = loadMedals();
     el.innerHTML = arr.map(function (s, i) {
       // Rank medal by position, plus the feat trophies that round earned
       // (stored on the entry) — every row carries its holder's trophies.
       var badges = '<span class="row-badges">' + trophyIcon(rankMedalFor(i + 1));
       (s.trophies || []).forEach(function (id) { badges += trophyIcon(id); });
+      if (s.tag) badges += medalChipsHtml(medalsFor(medals, s.tag));
       badges += '</span>';
-      return '<li><span>' + (i + 1) + '. ' + s.score.toLocaleString() + badges + '</span><span>' + s.date + '</span></li>';
+      var master = (s.tag && isMaster(medalsFor(medals, s.tag))) ? masterBadgeHtml() : '';
+      return '<li><span>' + (i + 1) + '. ' + s.score.toLocaleString() + badges + master + '</span><span>' + s.date + '</span></li>';
     }).join('');
   }
 
@@ -3952,16 +4011,100 @@ if (isBrowser) (function () {
   /* Save a score with its rank medals awarded (case + toast) and the
      round's feat trophies stored on the entry for its leaderboard row.
      Rank medals stay out of the stored list (the row shows its medal by
-     position). Returns { arr, rank }. */
-  function saveScoreWithRank(score) {
+     position). The tag is stored on the entry so its medal counts can
+     follow it. Returns { arr, rank, medal, newlyMaster, counts }. */
+  function saveScoreWithRank(score, tag) {
     var pre = loadScores();
     var rank = rankOf(pre, score);
     var feat = roundTrophies.slice();
     if (rank === 1) awardTrophy('gold');
     else if (rank >= 2 && rank <= 3) awardTrophy('silver');
     else if (rank >= 4 && rank <= 5) awardTrophy('bronze');
-    var arr = saveScore(score, feat);
-    return { arr: arr, rank: rank };
+    var medalInfo = awardMedal(tag, rank);
+    var arr = saveScore(score, feat, tag);
+    return {
+      arr: arr, rank: rank,
+      medal: medalInfo ? medalInfo.medal : null,
+      newlyMaster: medalInfo ? medalInfo.newlyMaster : false,
+      counts: medalInfo ? medalInfo.counts : emptyMedals()
+    };
+  }
+
+  /* ------------------------------ medals + Hall of Fame ------------------- */
+  /* Leaderboard medals: counts accumulate per tag in localStorage under
+     their own key (galaxyBoardMedals), separate from the one-time rank
+     trophies (galaxyBoardTrophies). The Hall of Fame (galaxyBoardHallOfFame)
+     enshrines every tag that reaches Master of the Universe — 10 golds —
+     once, with the medal counts and date at enshrinement. Same device as
+     the leaderboard and trophies; nothing leaves the machine. */
+  var MEDALS_KEY = 'galaxyBoardMedals';
+  var HOF_KEY = 'galaxyBoardHallOfFame';
+  function loadMedals() {
+    try {
+      var raw = localStorage.getItem(MEDALS_KEY);
+      var o = raw ? JSON.parse(raw) : {};
+      return (o && typeof o === 'object' && !Array.isArray(o)) ? o : {};
+    } catch (e) { return {}; }
+  }
+  function saveMedals(map) {
+    try { localStorage.setItem(MEDALS_KEY, JSON.stringify(map)); } catch (e) {}
+  }
+  function loadHallOfFame() {
+    try {
+      var raw = localStorage.getItem(HOF_KEY);
+      var arr = raw ? JSON.parse(raw) : [];
+      return Array.isArray(arr) ? arr : [];
+    } catch (e) { return []; }
+  }
+  function saveHallOfFame(arr) {
+    try { localStorage.setItem(HOF_KEY, JSON.stringify(arr)); } catch (e) {}
+  }
+  /* Award the medal for a finish (rank 1–3 only) and enshrine the tag
+     the moment its 10th gold lands. Returns { medal, counts, newlyMaster }
+     or null when no medal is due. The title triggers at EXACTLY 10 golds:
+     a tag already past 10 earns no second enshrinement. */
+  function awardMedal(tag, rank) {
+    var kind = medalForRank(rank);
+    if (!tag || !kind) return null;
+    var map = loadMedals();
+    var before = medalsFor(map, tag);
+    var counts = addMedal(map, tag, kind);
+    saveMedals(map);
+    var newlyMaster = !isMaster(before) && isMaster(counts);
+    if (newlyMaster) {
+      var hof = loadHallOfFame();
+      if (enshrineMaster(hof, tag, counts, new Date().toISOString().slice(0, 10))) saveHallOfFame(hof);
+    }
+    return { medal: kind, counts: counts, newlyMaster: newlyMaster };
+  }
+  /* Medal-count chips: one plain CSS medal circle per kind with its
+     count (only kinds the player holds). Pure CSS shapes — no emoji,
+     no new assets. */
+  function medalChipsHtml(counts) {
+    var out = '';
+    ['gold', 'silver', 'bronze'].forEach(function (kind) {
+      var n = counts[kind] | 0;
+      if (n > 0) out += '<span class="medal-chip"><span class="t-icon medal-' + kind + '"></span>×' + n + '</span>';
+    });
+    return out;
+  }
+  function masterBadgeHtml() {
+    return '<span class="master-badge">★ MASTER OF THE UNIVERSE</span>';
+  }
+  /* Hall of Fame screen: every enshrined Master, newest first — tag,
+     medal counts, date enshrined. Static DOM, rendered on open only. */
+  function renderHallOfFame() {
+    if (!hofList) return;
+    var arr = loadHallOfFame();
+    if (!arr.length) {
+      hofList.innerHTML = '<li>NO LEGENDS YET — 10 FIRST-PLACE FINISHES EARNS A PLACE</li>';
+      return;
+    }
+    hofList.innerHTML = arr.slice().reverse().map(function (e) {
+      var counts = { gold: e.gold | 0, silver: e.silver | 0, bronze: e.bronze | 0 };
+      return '<li><span><span class="hof-tag">' + e.tag + '</span> ' + medalChipsHtml(counts) +
+        ' <span class="master-badge">★ MASTER OF THE UNIVERSE</span></span><span>' + e.date + '</span></li>';
+    }).join('');
   }
 
   /* ------------------------------ champion + tournaments ------------------ */
@@ -3999,12 +4142,14 @@ if (isBrowser) (function () {
       return '<li><span>' + w.tag + ' — ' + w.score.toLocaleString() + '</span><span>' + w.date + '</span></li>';
     }).join('');
   }
-  /* Attract/menu overlay advertises the champion to beat, when one exists. */
+  /* Attract/menu overlay advertises the champion to beat, when one exists.
+     A champion who earned Master of the Universe carries the title here. */
   function updateChampionLine() {
     if (!menuChampion) return;
     var champ = loadChampion();
     if (champ) {
-      menuChampion.innerHTML = trophyIcon('gold') + 'CHAMPION: ' + champ.tag + ' — ' + champ.score.toLocaleString();
+      var master = isMaster(medalsFor(loadMedals(), champ.tag)) ? ' ' + masterBadgeHtml() : '';
+      menuChampion.innerHTML = trophyIcon('gold') + 'CHAMPION: ' + champ.tag + ' — ' + champ.score.toLocaleString() + master;
       menuChampion.classList.remove('hidden');
     } else {
       menuChampion.classList.add('hidden');
@@ -4087,12 +4232,25 @@ if (isBrowser) (function () {
     clearBracketTimer();
     tourney = null;
     bracketOverlay.classList.add('hidden');
+    if (hofOverlay) hofOverlay.classList.add('hidden');
     sim = createSim();
     sim.state = 'menu';
     sim.serveTimer = 0.5;
     menuOverlay.classList.remove('hidden');
     updateChampionLine();
     renderScores(menuScores, loadScores());
+  });
+  /* Hall of Fame: its own screen from the menu, back to the menu. The
+     overlay never starts a round — it has no overlayTap handler, and
+     startRound hides it. */
+  bindBtn('btn-hof', function () {
+    menuOverlay.classList.add('hidden');
+    renderHallOfFame();
+    if (hofOverlay) hofOverlay.classList.remove('hidden');
+  });
+  bindBtn('btn-hof-back', function () {
+    if (hofOverlay) hofOverlay.classList.add('hidden');
+    menuOverlay.classList.remove('hidden');
   });
   bindBtn('btn-mute', toggleMute);
   renderMute(); // show the saved mute state on load
@@ -4184,6 +4342,7 @@ if (isBrowser) (function () {
     overOverlay.classList.add('hidden');
     if (setupOverlay) setupOverlay.classList.add('hidden');
     if (bracketOverlay) bracketOverlay.classList.add('hidden');
+    if (hofOverlay) hofOverlay.classList.add('hidden');
     renderScores(menuScores, loadScores());
     updateChampionLine();
   }
@@ -5583,7 +5742,7 @@ if (isBrowser) (function () {
     // Mission Card only appears once the tournament is decided.
     if (tourney) {
       var sc = sim.score;
-      saveScoreWithRank(sc); // every tournament round counts on the local board
+      saveScoreWithRank(sc, tourneyCurrentTag()); // every tournament round counts on the local board
       if (tourney.phase === 'finals') {
         tourney.finalScores[tourneyCurrentTag()] = sc;
         if (tourney.finalIndex < 1) {
@@ -5613,12 +5772,12 @@ if (isBrowser) (function () {
      champion score, and the QR challenge. */
   function showMissionCard(dispScore, dispTag, opts) {
     opts = opts || {};
-    var arr, rank = -1;
+    var arr, rank = -1, saved = null;
     if (opts.alreadySaved) {
       arr = loadScores();
       rank = rankOf(arr, dispScore);
     } else {
-      var saved = saveScoreWithRank(dispScore);
+      saved = saveScoreWithRank(dispScore, dispTag);
       arr = saved.arr;
       rank = saved.rank;
     }
@@ -5662,6 +5821,20 @@ if (isBrowser) (function () {
         (sim.stats.multiball > 0 ? '<br>MULTIBALL x' + sim.stats.multiball : '');
     }
     if (overRank) overRank.textContent = (rank > 0) ? ('RANK #' + rank + ' OF TOP 5') : 'NOT IN TOP 5';
+    /* Medal counts for this player, and the Master of the Universe title
+       when held (newly earned this round or earlier). Counts come from
+       storage, so the tournament-crown card shows them too. */
+    if (overMedalsEl) {
+      var mCounts = medalsFor(loadMedals(), dispTag);
+      var mTotal = mCounts.gold + mCounts.silver + mCounts.bronze;
+      if (mTotal > 0) {
+        overMedalsEl.innerHTML = medalChipsHtml(mCounts) +
+          (isMaster(mCounts) ? ' ' + masterBadgeHtml() : '');
+        overMedalsEl.classList.remove('hidden');
+      } else {
+        overMedalsEl.classList.add('hidden');
+      }
+    }
     // New trophies this round: the feat trophies earned in play (plus the
     // rank medals, which awardTrophy already added to roundTrophies), and
     // the tournament crown when this card crowns a tournament champion.
@@ -5742,6 +5915,8 @@ if (isBrowser) (function () {
     nudge: function () { return playerNudge(sim); },
     startRound: startRound,
     startTournamentRound: function (tag) { tourney = null; startRound(tag || 'YOU'); },
+    medals: function () { return loadMedals(); },
+    hallOfFame: function () { return loadHallOfFame(); },
     tourney: function () { return tourney; },
     parallax: function () {
       return {
